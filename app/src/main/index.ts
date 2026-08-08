@@ -39,7 +39,7 @@ const host = new KernelHost({
 function startKernel(): void {
   if (!workspace) return; // 尚无工作目录时不启动内核
   const s = loadSettings();
-  host.start({ workspace, apiKey: s.apiKey, baseUrl: s.baseUrl, model: s.model, contextWindow: s.contextWindow });
+  host.start({ workspace, apiKey: s.apiKey, baseUrl: s.baseUrl, model: s.model, contextWindow: s.contextWindow, thinkingLevel: s.thinkingLevel });
 }
 
 function createWindow(): void {
@@ -87,6 +87,7 @@ ipcMain.handle("settings:set", (_e, s: Partial<KiSettings>) => {
   } else if (s.apiKey !== undefined || s.model !== undefined || s.baseUrl !== undefined || s.contextWindow !== undefined) {
     startKernel(); // 设置变更 → 重启内核
   }
+  // 注意: thinkingLevel 不在此列 — 它通过 RPC set_thinking 实时生效, 重启会打断当前会话
 });
 
 ipcMain.handle("workspace:pick", async () => {

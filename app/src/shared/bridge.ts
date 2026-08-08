@@ -1,3 +1,5 @@
+import type { ThinkingLevel } from "@ki/shared";
+
 /**
  * 渲染进程 ↔ 主进程 桥接类型 (preload contextBridge 暴露 window.ki)。
  */
@@ -10,6 +12,8 @@ export interface KiSettings {
   model?: string;
   /** 上下文窗口大小 (token; 留空 = 按模型名自动推断) */
   contextWindow?: number;
+  /** 思考级别 (持久化, 重启后保持) */
+  thinkingLevel?: ThinkingLevel;
   workspace?: string | null;
 }
 

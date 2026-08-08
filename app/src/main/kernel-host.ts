@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import path from "node:path";
+import type { ThinkingLevel } from "@ki/shared";
 import type { KernelStatus } from "../shared/bridge.js";
 
 /**
@@ -27,6 +28,7 @@ export interface KernelStartOptions {
   baseUrl?: string;
   model?: string;
   contextWindow?: number;
+  thinkingLevel?: ThinkingLevel;
 }
 
 export class KernelHost {
@@ -71,6 +73,7 @@ export class KernelHost {
     const extra = [
       ...(opts.baseUrl ? ["--base-url", opts.baseUrl] : []),
       ...(opts.contextWindow ? ["--context-window", String(opts.contextWindow)] : []),
+      ...(opts.thinkingLevel ? ["--thinking", opts.thinkingLevel] : []),
     ];
     let args: string[];
     let cwd: string;

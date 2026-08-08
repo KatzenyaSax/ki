@@ -260,6 +260,7 @@ export function reducer(state: UiState, action: Action): UiState {
         // 关键: workspace 也来自 settings, 选完文件夹后据此切换到聊天页
         workspace: action.settings.workspace ?? state.workspace,
         model: action.settings.model ?? DEFAULT_MODEL,
+        thinking: action.settings.thinkingLevel ?? DEFAULT_THINKING,
       };
 
     case "workspaces":
@@ -452,11 +453,13 @@ export function useKiApp(): KiApp {
   const refreshSettings = useCallback(() => {
     void window.ki.getSettings().then((s) => dispatch({ type: "settings-loaded", settings: s }));
   }, []);
-  /** 思考级别 (RPC set_thinking, 下次生成生效) */
+  /** 思考级别 (RPC set_thinking 实时生效 + 持久化到 settings) */
   const setThinking = useCallback(
     (level: ThinkingLevel) => {
       dispatch({ type: "thinking", level });
       request("set_thinking", { level });
+      // 持久化: 重启后保持 (不触发内核重启 — main 的 settings:set 已排除 thinkingLevel)
+      void window.ki.setSettings({ thinkingLevel: level });
     },
     [request],
   );
