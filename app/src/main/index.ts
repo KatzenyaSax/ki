@@ -52,7 +52,10 @@ function createWindow(): void {
     minWidth: 800,
     minHeight: 600,
     title: "ki",
-    backgroundColor: "#1a1a1e",
+    backgroundColor: "#f7faf8",
+    // 隐藏原生标题栏, 窗口按钮以覆盖层渲染 (白色底+深色图标, 与浅色主题统一)
+    titleBarStyle: "hidden",
+    titleBarOverlay: { color: "#ffffff", symbolColor: "#1f2a26", height: 40 },
     webPreferences: {
       preload: path.join(import.meta.dirname, "../preload/index.mjs"),
       contextIsolation: true,

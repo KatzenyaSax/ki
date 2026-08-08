@@ -306,9 +306,19 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 20px;
+  padding: 12px 150px 12px 20px; /* 右侧留白: 避开 Windows 窗口按钮覆盖层 (min/max/close) */
   border-bottom: 1px solid var(--border);
   background: var(--bg-raised);
+  /* 无标题栏窗口: 顶部条可拖动窗口; 内部交互元素 no-drag */
+  -webkit-app-region: drag;
+}
+
+.chat-header button,
+.chat-header a,
+.chat-header .btn,
+.chat-header input,
+.chat-header select {
+  -webkit-app-region: no-drag;
 }
 
 .chat-title {
