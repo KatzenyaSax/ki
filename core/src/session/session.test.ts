@@ -35,6 +35,28 @@ test("Session: 写入与重放 (resume) 保持一致", () => {
   }
 });
 
+test("Session: 用量持久化 (重启后上下文占用不重置)", () => {
+  const dir = makeTempDir();
+  try {
+    const file = path.join(dir, "s.jsonl");
+    const s = Session.create(file);
+    s.appendUsage({ inputTokens: 100, outputTokens: 50 });
+    s.appendUsage({ inputTokens: 30, outputTokens: 10, cacheRead: 500 });
+    assert.equal(s.getUsage().inputTokens, 130);
+    assert.equal(s.getUsage().outputTokens, 60);
+    assert.equal(s.getUsage().cacheRead, 500);
+
+    // 重放 (模拟重启)
+    const reopened = Session.open(file);
+    assert.equal(reopened.getUsage().inputTokens, 130);
+    assert.equal(reopened.getUsage().outputTokens, 60);
+    assert.equal(reopened.getUsage().cacheRead, 500);
+    assert.equal(reopened.toInfo().usage?.inputTokens, 130);
+  } finally {
+    cleanupTempDir(dir);
+  }
+});
+
 test("Session: 思考过程持久化 (重启后可恢复)", () => {
   const dir = makeTempDir();
   try {

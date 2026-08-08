@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
-import type { SessionInfo, SessionMessage, SessionToolCall, ToolName, WorkspaceSummary } from "@ki/shared";
+import type { SessionInfo, SessionMessage, SessionToolCall, ToolName, Usage, WorkspaceSummary } from "@ki/shared";
 import { newId } from "../util/misc.js";
 
 /**
@@ -33,6 +33,17 @@ export type SessionEntry =
       truncated?: boolean;
       isError?: boolean;
       rejected?: boolean;
+    }
+  // 用量增量条目 (agent_done 时追加, 重放时累加 = 会话总用量, 重启不丢失)
+  | {
+      id: string;
+      parentId?: string;
+      ts: number;
+      kind: "usage";
+      input: number;
+      output: number;
+      cacheRead: number;
+      cacheWrite: number;
     };
 
 export class Session {
@@ -43,6 +54,8 @@ export class Session {
   /** 语义视图 (供 LLM 组装与 resume), 随 append 增量维护 */
   private messages: SessionMessage[] = [];
   private entries: SessionEntry[] = [];
+  /** 会话累计用量 (usage 条目累加, 持久化) */
+  private usage: Usage = { inputTokens: 0, outputTokens: 0, cacheRead: 0, cacheWrite: 0 };
 
   private constructor(sessionFile: string, entries: SessionEntry[]) {
     this.sessionId = path.basename(sessionFile, ".jsonl");
@@ -118,6 +131,25 @@ export class Session {
     this.entries.push(entry);
   }
 
+  /** 追加用量增量 (绝对值的差, 重放时累加) */
+  appendUsage(delta: { inputTokens: number; outputTokens: number; cacheRead?: number; cacheWrite?: number }): void {
+    const entry: SessionEntry = {
+      id: newId(),
+      ts: Date.now(),
+      kind: "usage",
+      input: delta.inputTokens,
+      output: delta.outputTokens,
+      cacheRead: delta.cacheRead ?? 0,
+      cacheWrite: delta.cacheWrite ?? 0,
+    };
+    this.#append(entry);
+  }
+
+  /** 会话累计用量 (含持久化部分) */
+  getUsage(): Usage {
+    return { ...this.usage };
+  }
+
   // ---- 读取 ----
 
   getMessages(): SessionMessage[] {
@@ -130,6 +162,7 @@ export class Session {
       title: this.title,
       sessionFile: this.sessionFile,
       messages: this.messages,
+      usage: this.getUsage(),
     };
   }
 
@@ -180,6 +213,13 @@ export class Session {
         if (!tc) return;
         tc.status = entry.rejected ? "rejected" : entry.isError ? "failed" : "done";
         tc.result = { content: entry.content, truncated: entry.truncated, isError: entry.isError };
+        break;
+      }
+      case "usage": {
+        this.usage.inputTokens += entry.input;
+        this.usage.outputTokens += entry.output;
+        this.usage.cacheRead = (this.usage.cacheRead ?? 0) + entry.cacheRead;
+        this.usage.cacheWrite = (this.usage.cacheWrite ?? 0) + entry.cacheWrite;
         break;
       }
     }

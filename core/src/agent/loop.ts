@@ -72,7 +72,8 @@ export class AgentLoop {
 
   setSession(session: Session): void {
     this.opts.session = session;
-    this.usage = { inputTokens: 0, outputTokens: 0 };
+    // 用量以持久化总账为基线 (重启后从 JSONL 恢复)
+    this.usage = session.getUsage();
     this.compactedThisTurn = false;
     this.omittedEarly = false;
   }
@@ -99,6 +100,12 @@ export class AgentLoop {
   /** 思考级别: 影响下一次生成的 thinking 预算 */
   setThinking(level: ThinkingLevel): void {
     this.thinkingLevel = level;
+  }
+
+  /** 上下文窗口 (模型目录网络刷新后更新) */
+  setContextWindow(n: number): void {
+    this.opts.contextWindow = n;
+    this.#emitSessionInfo();
   }
 
   async runTurn(userText: string): Promise<void> {
@@ -198,7 +205,10 @@ export class AgentLoop {
         if (partialText.trim() || partialThinking.trim()) {
           this.#session.appendAssistant(assistantMessageId, partialText, [], false, partialThinking || undefined);
         }
+        // 用量增量落盘 (重启后上下文占用不重置)
+        this.#persistUsage();
         this.emit({ type: "agent_done", turnId, usage: this.usage });
+        this.#emitSessionInfo();
         return;
       }
 
@@ -409,9 +419,23 @@ export class AgentLoop {
       sessionId: info.id,
       title: info.title,
       sessionFile: info.sessionFile,
-      usage: { ...this.usage },
+      usage: info.usage,
       contextWindow: this.opts.contextWindow ?? 200_000,
     });
+  }
+
+  /** 将本轮的用量增量持久化 (绝对值 - 上次落盘基线) */
+  #persistUsage(): void {
+    const baseline = this.#session.getUsage();
+    const delta = {
+      inputTokens: Math.max(0, this.usage.inputTokens - baseline.inputTokens),
+      outputTokens: Math.max(0, this.usage.outputTokens - baseline.outputTokens),
+      cacheRead: Math.max(0, (this.usage.cacheRead ?? 0) - (baseline.cacheRead ?? 0)),
+      cacheWrite: Math.max(0, (this.usage.cacheWrite ?? 0) - (baseline.cacheWrite ?? 0)),
+    };
+    this.#session.appendUsage(delta);
+    // 内存与持久化对齐
+    this.usage = this.#session.getUsage();
   }
 
   private emit(event: AgentEvent): void {

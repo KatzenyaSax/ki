@@ -134,6 +134,8 @@ export interface SessionInfo {
   title: string;
   sessionFile: string;
   messages: SessionMessage[];
+  /** 会话累计 token 用量 (持久化, 重启后保留) */
+  usage?: Usage;
 }
 
 export interface WorkspaceSummary {

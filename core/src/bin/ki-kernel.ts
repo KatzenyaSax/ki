@@ -7,6 +7,7 @@ import path from "node:path";
 import { AgentLoop } from "../agent/loop.js";
 import { AnthropicProvider } from "../provider/anthropic.js";
 import { FakeProvider, FAKE_SCENARIOS } from "../provider/fake.js";
+import { refreshCatalog, resolveContextWindow } from "../provider/catalog.js";
 import type { ThinkingLevel } from "@ki/shared";
 import { builtinTools } from "../tools/index.js";
 import { PermissionGate } from "../perm/gate.js";
@@ -24,22 +25,10 @@ interface Args {
   contextWindow?: number;
 }
 
-/** 按模型名匹配的上下文窗口启发式 (可被 --context-window / 设置覆盖) */
-const CONTEXT_WINDOW_HINTS: [RegExp, number][] = [
-  [/claude/i, 200_000],
-  [/gemini/i, 1_000_000],
-  [/deepseek/i, 128_000], // 官方 API 档位; 网关/新版模型请在设置中覆盖
-  [/gpt-5/i, 400_000],
-  [/gpt-4/i, 128_000],
-];
-
-function resolveContextWindow(model: string, explicit?: number): number {
-  if (explicit && explicit > 0) return explicit;
-  for (const [re, win] of CONTEXT_WINDOW_HINTS) {
-    if (re.test(model)) return win;
+  /** 按模型目录解析: 显式设置 > 远程目录 > 内置目录 > 默认 (pi 同款机制) */
+  function resolveContextWindowWithCatalog(model: string, explicit?: number): number {
+    return resolveContextWindow(model, explicit, process.env.KI_MODEL_CATALOG_URL);
   }
-  return 200_000;
-}
 
 function parseArgs(argv: string[]): Args {
   const args: Args = { mode: "rpc", workspace: process.cwd(), model: "claude-sonnet-4-5", thinking: "medium" };
@@ -112,10 +101,10 @@ async function main(): Promise<void> {
     contextFilesContent: contextFiles.content,
     emit,
     thinkingLevel: args.thinking,
-    contextWindow: resolveContextWindow(args.model, args.contextWindow),
+    contextWindow: resolveContextWindowWithCatalog(args.model, args.contextWindow),
   });
 
-  const contextWindow = resolveContextWindow(args.model, args.contextWindow);
+  const contextWindow = resolveContextWindowWithCatalog(args.model, args.contextWindow);
   const server = new RpcServer({
     workspace,
     loop,
@@ -129,6 +118,17 @@ async function main(): Promise<void> {
   process.stderr.write(
     `ki-kernel ready: workspace=${workspace} model=${args.model} thinking=${args.thinking} contextWindow=${contextWindow} session=${session?.sessionFile ?? "(无, 懒创建)"}\n`,
   );
+
+  // 模型目录网络刷新 (KI_MODEL_CATALOG_URL): 非阻塞, 成功后更新 contextWindow 并通知前端
+  if (process.env.KI_MODEL_CATALOG_URL) {
+    void refreshCatalog(process.env.KI_MODEL_CATALOG_URL).then(() => {
+      const updated = resolveContextWindowWithCatalog(args.model, args.contextWindow);
+      if (updated !== contextWindow) {
+        loop.setContextWindow(updated);
+        process.stderr.write(`ki-kernel: 模型目录刷新, contextWindow ${contextWindow} → ${updated}\n`);
+      }
+    });
+  }
 }
 
 main().catch((err) => {
