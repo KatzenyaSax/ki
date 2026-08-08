@@ -1,0 +1,16 @@
+PASS 重启后会话消息恢复
+PASS 用量持久化 (footer 非零) — ↑60 ↓2 R1.5k W0 CH96.2% $0.001 0.2%/1.0M (auto)
+PASS 工作空间树显示 — 工作空间数=1
+PASS 会话列表显示 — 会话数=2
+PASS 对话流式输出 — 回复: 我的工作目录是 C:/Users/a1829/Desktop/ki。…
+PASS 写工具触发确认弹窗
+PASS 允许后文件创建 — C:\Users\a1829\Desktop\ki\verify-test.txt
+PASS 思考过程展示 (折叠块)
+PASS 新会话创建并显示侧边栏
+PASS 删除当前会话自动切换 — 删除标题: 只回答两个字：你好
+PASS CDP 全程无异常
+PASS 重启后会话消息恢复
+PASS 用量持久化 (footer 非零) — ↑613 ↓223 R7.8k W0 CH92.7% $0.008 0.2%/1.0M (auto)
+PASS 工作空间树显示 — 工作空间数=1
+PASS 会话列表显示 — 会话数=2
+15/15
