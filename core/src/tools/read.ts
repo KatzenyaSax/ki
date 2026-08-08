@@ -7,6 +7,7 @@ const read: Tool = {
   name: "read",
   description:
     "读取文件内容。支持 offset/limit 按行读取大文件。文件路径相对工作目录。",
+    snippet: "Read file contents",
   inputSchema: {
     type: "object",
     properties: {

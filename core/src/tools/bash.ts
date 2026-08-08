@@ -6,6 +6,7 @@ const bash: Tool = {
   name: "bash",
   description:
     "在工作目录执行 shell 命令 (Windows 用 cmd, 其他用 sh)。非零退出码视为失败。输出上限 100k 字符。",
+    snippet: "Execute shell commands (ls, grep, find, etc.)",
   inputSchema: {
     type: "object",
     properties: {

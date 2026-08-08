@@ -17,7 +17,9 @@ export function loadContextFiles(workspace: string): { files: string[]; content:
       const candidate = path.join(dir, name);
       if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
         files.push(candidate);
-        parts.push(`# ${path.relative(workspace, candidate) || name}\n\n${fs.readFileSync(candidate, "utf8")}`);
+        // XML 包裹 + 路径标注 (pi 风格 project_instructions)
+        const rel = path.relative(workspace, candidate).replace(/\\/g, "/") || name;
+        parts.push(`<project_instructions path="${rel}">\n${fs.readFileSync(candidate, "utf8")}\n</project_instructions>`);
       }
     }
     const parent = path.dirname(dir);

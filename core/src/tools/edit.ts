@@ -6,6 +6,7 @@ const edit: Tool = {
   name: "edit",
   description:
     "精确替换文件中的一段文本 (oldText → newText)。oldText 必须在文件中唯一匹配 (除非 replaceAll=true)。用于局部修改, 不重写整个文件。",
+    snippet: "Make precise file edits with exact text replacement",
   inputSchema: {
     type: "object",
     properties: {

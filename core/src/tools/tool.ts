@@ -17,6 +17,8 @@ export interface ToolContext {
 export interface Tool {
   name: ToolName;
   description: string;
+  /** 一行式用途描述 — 进系统提示词 (pi 风格) */
+  snippet: string;
   inputSchema: Record<string, unknown>;
   /** 只读工具自动执行; 写工具经权限门确认 (DECIDED #6) */
   isReadOnly: boolean;

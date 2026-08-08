@@ -361,26 +361,37 @@ export class AgentLoop {
   }
 
   #buildSystemPrompt(): string {
-    const toolLines = this.opts.tools
-      .map((t) => `- ${t.name}: ${t.description}${t.isReadOnly ? " (只读, 自动执行)" : " (需要用户确认)"}`)
-      .join("\n");
+    // 工具一行式描述 (pi 风格 promptSnippet)
+    const toolLines = this.opts.tools.map((t) => `- ${t.name}: ${t.snippet}`).join("\n");
     const omitted = this.omittedEarly
-      ? "\n\n注意: 早期对话内容因过长已被省略 (兜底截断), 如需要可让用户提供相关信息。"
+      ? "\n\nNote: early conversation content was omitted (fallback truncation). Ask the user for relevant details if needed."
+      : "";
+    // 上下文文件: XML 包裹 (path 标注, pi 风格 project_instructions)
+    const contextFiles = this.opts.contextFilesContent.trim()
+      ? `\n\n<project_context>\n${this.opts.contextFilesContent.trim()}\n</project_context>`
       : "";
     return [
-      "你是 ki, 一个运行在桌面应用里的编程助手。用户可能是非技术用户, 请用通俗语言解释你的操作。",
-      `工作目录: ${this.opts.workspace}`,
+      "You are an expert coding assistant running inside ki, a desktop coding agent.",
+      "You help users by reading files, executing commands, editing code, and writing new files.",
+      "The user may be non-technical — explain your operations in plain language.",
       "",
-      "工具:",
+      "Available tools:",
       toolLines,
       "",
-      "规则:",
-      "- 用工具完成任务, 不要凭空猜测文件内容; 不确定时先 read/grep/ls。",
-      "- 只读工具 (read/grep/find/ls) 会自动执行; 写操作 (write/edit/bash) 会弹窗询问用户。",
-      "- 如果用户拒绝了某个操作, 不要重试同一操作; 换一种方式, 或向用户解释为什么需要它。",
-      "- 回答语言跟随用户; 完成任务后用简洁总结收尾。",
-      "- 只操作工作目录内的文件。",
+      "Guidelines:",
+      "- Use read to examine files instead of cat or sed.",
+      "- Use write only for new files or complete rewrites; use edit for partial changes.",
+      "- Be concise in your responses.",
+      "- Show file paths clearly when working with files.",
+      "- Don't guess file contents; read first when unsure.",
+      "- Read-only tools (read/grep/find/ls) run automatically; write operations (write/edit/bash) ask the user for confirmation.",
+      "- If the user rejects an operation, don't retry the same operation — change approach or explain why it's needed.",
+      "- Follow the user's language; summarize what you did when the task is done.",
+      "- Only operate on files inside the working directory.",
       omitted,
+      contextFiles,
+      "",
+      `Current working directory: ${this.opts.workspace.replace(/\\/g, "/")}`,
     ].join("\n");
   }
 

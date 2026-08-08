@@ -6,6 +6,7 @@ const write: Tool = {
   name: "write",
   description:
     "写入文件 (整体覆盖)。自动创建父目录。用于创建新文件或完全重写已有文件。",
+    snippet: "Create or overwrite files",
   inputSchema: {
     type: "object",
     properties: {

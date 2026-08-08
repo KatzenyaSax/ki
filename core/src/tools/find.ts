@@ -7,6 +7,7 @@ const find: Tool = {
   name: "find",
   description:
     "在工作目录中递归查找文件名匹配正则表达式的文件。自动跳过 node_modules/.git 等目录。",
+    snippet: "Find files by pattern",
   inputSchema: {
     type: "object",
     properties: {

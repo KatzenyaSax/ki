@@ -216,6 +216,25 @@ test("loop: 超过轮次上限 → error 事件 (R2-4 安全网)", async () => {
   }
 });
 
+test("loop: 系统提示词包含工具 snippet 与 XML 上下文文件", async () => {
+  const h = makeLoop(new FakeProvider(FAKE_SCENARIOS.textOnly), {
+    contextFilesContent:
+      '<project_instructions path="AGENTS.md">\n- 用 pnpm 不用 npm\n</project_instructions>',
+  });
+  try {
+    await h.loop.runTurn("hi");
+    const system = h.provider.lastRequest?.system ?? "";
+    assert.ok(system.includes("You are an expert coding assistant running inside ki"));
+    assert.ok(system.includes("- read: Read file contents"));
+    assert.ok(system.includes("- edit: Make precise file edits with exact text replacement"));
+    assert.ok(system.includes("<project_context>"));
+    assert.ok(system.includes('<project_instructions path="AGENTS.md">'));
+    assert.ok(system.includes("Current working directory:"));
+  } finally {
+    cleanupTempDir(h.dir);
+  }
+});
+
 test("loop: 接近上限触发 compaction (R3), 系统提示附加省略说明", async () => {
   const scenario: FakeStep[][] = [
     [
@@ -230,7 +249,7 @@ test("loop: 接近上限触发 compaction (R3), 系统提示附加省略说明",
     const comp = h.events.ofType("compaction");
     assert.equal(comp.length, 2); // started + completed
     assert.equal(comp[1]!.state, "completed");
-    assert.ok((h.provider.lastRequest?.system ?? "").includes("早期对话内容因过长已被省略"));
+    assert.ok((h.provider.lastRequest?.system ?? "").includes("early conversation content was omitted"));
   } finally {
     cleanupTempDir(h.dir);
   }

@@ -8,6 +8,7 @@ const grep: Tool = {
   name: "grep",
   description:
     "在工作目录中递归搜索文件内容 (正则表达式)。自动跳过 node_modules/.git 等目录。返回匹配的文件、行号与行内容。",
+    snippet: "Search file contents for patterns",
   inputSchema: {
     type: "object",
     properties: {

@@ -6,6 +6,7 @@ import { capText } from "../util/misc.js";
 const ls: Tool = {
   name: "ls",
   description: "列出目录内容。返回文件名、类型 (dir/file) 与大小。",
+    snippet: "List directory contents",
   inputSchema: {
     type: "object",
     properties: {
