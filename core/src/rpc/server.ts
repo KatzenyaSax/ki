@@ -132,8 +132,13 @@ export class RpcServer {
         return;
       }
       case "new_session": {
+        // Bug 1: 内核启动时对空工作空间会自动创建一个空会话;
+        // 用户点"新会话"时如果旧会话是空的 (无任何消息), 顺手删掉, 避免双会话
+        const old = this.deps.getSession();
+        const oldEmpty = old.getMessages().length === 0;
         const session = this.deps.sessionManager.create();
         this.deps.loop.setSession(session);
+        if (oldEmpty) this.deps.sessionManager.delete(old.sessionFile);
         respond({ session: session.toInfo() });
         this.deps.emit({ type: "session_info", sessionId: session.sessionId, title: session.title, sessionFile: session.sessionFile });
         return;

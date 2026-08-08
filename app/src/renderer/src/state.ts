@@ -367,8 +367,8 @@ export function useKiApp(): KiApp {
         return;
       }
       dispatch({ type: "event", event: msg as AgentEvent });
-      // 会话信息变化 (标题更新等) → 刷新侧边栏列表
-      if ((msg as AgentEvent).type === "session_info") request("list_sessions");
+      // 会话信息变化 (标题更新等) → 刷新侧边栏工作空间树
+      if ((msg as AgentEvent).type === "session_info") request("list_workspaces");
     });
 
     const unsubStatus = window.ki.onStatus((status, detail) => {
@@ -414,24 +414,29 @@ export function useKiApp(): KiApp {
 
   const interrupt = useCallback(() => request("interrupt"), [request]);
   const refreshSessions = useCallback(() => request("list_sessions"), [request]);
+  /** 刷新工作空间树 */
+  const refreshWorkspaces = useCallback(() => {
+    request("list_workspaces");
+  }, [request]);
   const newSession = useCallback(() => {
     request("new_session");
-    request("list_sessions");
-  }, [request]);
+    refreshWorkspaces();
+  }, [request, refreshWorkspaces]);
   const resumeSession = useCallback(
     (file: string) => {
       request("resume", { sessionFile: file });
-      request("list_sessions");
+      refreshWorkspaces();
     },
-    [request],
+    [request, refreshWorkspaces],
   );
   const deleteSession = useCallback(
     (file: string) => {
       request("delete_session", { sessionFile: file });
-      request("list_sessions");
+      refreshWorkspaces();
     },
-    [request],
+    [request, refreshWorkspaces],
   );
+
   const setAutoApprove = useCallback((on: boolean) => request("set_auto_approve", { on }), [request]);
   const dismissNotice = useCallback((id: string) => dispatch({ type: "dismiss-notice", id }), []);
   const toggleSettings = useCallback((on: boolean) => dispatch({ type: "set-settings-view", on }), []);
@@ -447,11 +452,6 @@ export function useKiApp(): KiApp {
     },
     [request],
   );
-
-  /** 刷新工作空间树 */
-  const refreshWorkspaces = useCallback(() => {
-    request("list_workspaces");
-  }, [request]);
 
   /** 切换工作空间: 主进程重启内核 → hello → 恢复目标会话 */
   const switchWorkspace = useCallback(

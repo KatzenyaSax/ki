@@ -77,6 +77,27 @@ const send = (kernel: ChildProcess, msg: unknown): void => {
   kernel.stdin!.write(JSON.stringify(msg) + "\n");
 };
 
+test("E2E: 空工作空间 new_session 不产生双会话 (自动清理启动时空会话)", async () => {
+  const dir = makeTempDir();
+  try {
+    const kernel = spawnKernel(dir);
+    await collectUntil(kernel, (m) => m.type === "hello");
+    send(kernel, { type: "hello_ack", version: "1.0" });
+    send(kernel, { id: "r1", type: "new_session" });
+    await collectUntil(kernel, (m) => m.type === "response" && m.id === "r1");
+    send(kernel, { id: "r2", type: "list_workspaces" });
+    const lines = await collectUntil(kernel, (m) => m.type === "response" && m.id === "r2");
+    const resp = lines.find((m) => m.id === "r2") as { data?: { workspaces?: { sessions: unknown[] }[] } };
+    const ws = resp.data?.workspaces?.[0];
+    assert.ok(ws, "应返回工作空间");
+    assert.equal(ws.sessions.length, 1, "应只有 1 个会话 (非 2 个)");
+    kernel.stdin!.end();
+    await waitExit(kernel);
+  } finally {
+    cleanupTempDir(dir);
+  }
+});
+
 test("E2E: 子进程 RPC 全链路 + resume 同一会话", async () => {
   const dir = makeTempDir();
   try {
