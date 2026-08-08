@@ -10,6 +10,7 @@ export function SettingsPage({ app }: { app: KiApp }) {
   const [apiKey, setApiKey] = useState(state.settings.apiKey ?? "");
   const [baseUrl, setBaseUrl] = useState(state.settings.baseUrl ?? "");
   const [model, setModel] = useState(state.settings.model ?? "claude-sonnet-4-5");
+  const [contextWindow, setContextWindow] = useState(state.settings.contextWindow ? String(state.settings.contextWindow) : "");
   const [saved, setSaved] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<"ok" | "fail" | null>(null);
@@ -19,6 +20,7 @@ export function SettingsPage({ app }: { app: KiApp }) {
       apiKey: apiKey.trim() || undefined,
       baseUrl: baseUrl.trim() || undefined,
       model: model.trim() || undefined,
+      contextWindow: contextWindow.trim() ? Number.parseInt(contextWindow.trim(), 10) || undefined : undefined,
     });
     setSaved(true);
     setTestResult(null);
@@ -91,6 +93,17 @@ export function SettingsPage({ app }: { app: KiApp }) {
           <p className="settings-hint">
             支持任何 Anthropic 兼容 API：填入对应的 baseUrl 与模型 ID 即可（如 DeepSeek、Kimi、通义等）。
           </p>
+          <label className="field">
+            <span>上下文窗口（token，留空 = 按模型名自动推断）</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={contextWindow}
+              placeholder="200000"
+              onChange={(e) => setContextWindow(e.target.value)}
+              spellCheck={false}
+            />
+          </label>
           <div className="settings-actions">
             <button className="btn primary" onClick={() => void save()}>
               {saved ? "✓ 已保存" : "保存"}

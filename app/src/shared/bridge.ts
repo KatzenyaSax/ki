@@ -8,6 +8,8 @@ export interface KiSettings {
   baseUrl?: string;
   /** 模型 ID (可自定义, 如 claude-sonnet-4-5 / 其他兼容模型) */
   model?: string;
+  /** 上下文窗口大小 (token; 留空 = 按模型名自动推断) */
+  contextWindow?: number;
   workspace?: string | null;
 }
 

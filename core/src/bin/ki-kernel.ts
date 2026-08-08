@@ -21,6 +21,24 @@ interface Args {
   apiKey?: string;
   baseUrl?: string;
   thinking: ThinkingLevel;
+  contextWindow?: number;
+}
+
+/** 按模型名匹配的上下文窗口启发式 (可被 --context-window / 设置覆盖) */
+const CONTEXT_WINDOW_HINTS: [RegExp, number][] = [
+  [/claude/i, 200_000],
+  [/gemini/i, 1_000_000],
+  [/deepseek/i, 128_000], // 官方 API 档位; 网关/新版模型请在设置中覆盖
+  [/gpt-5/i, 400_000],
+  [/gpt-4/i, 128_000],
+];
+
+function resolveContextWindow(model: string, explicit?: number): number {
+  if (explicit && explicit > 0) return explicit;
+  for (const [re, win] of CONTEXT_WINDOW_HINTS) {
+    if (re.test(model)) return win;
+  }
+  return 200_000;
 }
 
 function parseArgs(argv: string[]): Args {
@@ -47,6 +65,11 @@ function parseArgs(argv: string[]): Args {
       case "--thinking":
         args.thinking = next() as ThinkingLevel;
         break;
+      case "--context-window": {
+        const n = Number.parseInt(next(), 10);
+        if (!Number.isNaN(n)) args.contextWindow = n;
+        break;
+      }
     }
   }
   return args;
@@ -89,20 +112,22 @@ async function main(): Promise<void> {
     contextFilesContent: contextFiles.content,
     emit,
     thinkingLevel: args.thinking,
+    contextWindow: resolveContextWindow(args.model, args.contextWindow),
   });
 
+  const contextWindow = resolveContextWindow(args.model, args.contextWindow);
   const server = new RpcServer({
     workspace,
     loop,
     sessionManager,
     getSession: () => loop.session,
     emit,
-    contextWindow: 200_000,
+    contextWindow,
   });
 
   server.start();
   process.stderr.write(
-    `ki-kernel ready: workspace=${workspace} model=${args.model} thinking=${args.thinking} session=${session.sessionFile}\n`,
+    `ki-kernel ready: workspace=${workspace} model=${args.model} thinking=${args.thinking} contextWindow=${contextWindow} session=${session.sessionFile}\n`,
   );
 }
 

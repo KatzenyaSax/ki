@@ -24,6 +24,7 @@ export interface KernelStartOptions {
   apiKey?: string;
   baseUrl?: string;
   model?: string;
+  contextWindow?: number;
 }
 
 export class KernelHost {
@@ -82,6 +83,7 @@ export class KernelHost {
         "--api-key",
         opts.apiKey ?? "",
         ...(opts.baseUrl ? ["--base-url", opts.baseUrl] : []),
+        ...(opts.contextWindow ? ["--context-window", String(opts.contextWindow)] : []),
       ],
       {
         cwd: this.opts.appRoot,
