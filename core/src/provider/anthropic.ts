@@ -65,6 +65,9 @@ export class AnthropicProvider implements Provider {
           case "content_block_delta": {
             if (event.delta.type === "text_delta") {
               yield { type: "text", delta: event.delta.text };
+            } else if (event.delta.type === "thinking_delta") {
+              // 思考过程增量 (extended thinking)
+              yield { type: "thinking", delta: event.delta.thinking };
             } else if (event.delta.type === "input_json_delta" && pendingToolUse) {
               // 工具参数以 JSON 增量到达, 累积后解析
               pendingToolUse.inputBuffer += event.delta.partial_json;

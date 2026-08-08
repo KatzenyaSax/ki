@@ -9,6 +9,7 @@ import { sleep } from "../util/misc.js";
 
 export type FakeStep =
   | { type: "text"; delta: string; delayMs?: number }
+  | { type: "thinking"; delta: string; delayMs?: number }
   | { type: "tool_use"; name: string; input: unknown }
   | { type: "usage"; usage: Partial<Usage> };
 
@@ -55,6 +56,9 @@ export class FakeProvider implements Provider {
           name: s.name,
           input: s.input,
         };
+      } else if (s.type === "thinking") {
+        yield { type: "thinking", delta: s.delta };
+        if (s.delayMs) await sleep(s.delayMs);
       } else if (s.type === "usage") {
         // usage 是 Partial, ProviderEvent 要求完整 Usage — 补默认值
         yield {

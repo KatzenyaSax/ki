@@ -536,6 +536,47 @@ body {
   margin-bottom: 4px;
 }
 
+/* 思考过程折叠块 (默认收起) */
+
+.thinking-block {
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-input);
+  font-size: 12.5px;
+}
+
+.thinking-block summary {
+  cursor: pointer;
+  padding: 7px 12px;
+  color: var(--text-dim);
+  user-select: none;
+  list-style: none;
+}
+
+.thinking-block summary::-webkit-details-marker {
+  display: none;
+}
+
+.thinking-block summary::before {
+  content: "▸ ";
+}
+
+.thinking-block[open] summary::before {
+  content: "▾ ";
+}
+
+.thinking-block summary:hover {
+  color: var(--text);
+}
+
+.thinking-content {
+  padding: 4px 14px 12px;
+  color: var(--text-dim);
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.7;
+}
+
 .cursor {
   animation: blink 1s step-start infinite;
   color: var(--accent);

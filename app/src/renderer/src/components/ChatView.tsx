@@ -63,13 +63,21 @@ function UserMessage({ msg }: { msg: SessionMessage }) {
   );
 }
 
-function AssistantMessage({ msg, streaming, cards }: { msg: SessionMessage; streaming: boolean; cards: Record<string, ToolCardState> }) {
+function AssistantMessage({ msg, streaming, cards, thinking }: { msg: SessionMessage; streaming: boolean; cards: Record<string, ToolCardState>; thinking?: string }) {
   if (msg.role !== "assistant") return null;
   return (
     <div className="msg-row assistant">
       <div className="msg-avatar">ki</div>
       <div className="msg-content">
         {msg.interrupted && <div className="msg-interrupted-tag">已中断</div>}
+        {thinking ? (
+          <details className="thinking-block">
+            <summary>
+              🧠 思考过程{streaming && !msg.text ? "（进行中…）" : ""}
+            </summary>
+            <div className="thinking-content">{thinking}</div>
+          </details>
+        ) : null}
         {msg.text.trim() ? (
           <div className="msg-bubble assistant">
             <ReactMarkdown
@@ -336,6 +344,7 @@ export function ChatView({ app }: { app: KiApp }) {
               msg={m}
               streaming={m.id === streamingId}
               cards={state.cards}
+              thinking={state.thinkingMap[m.id]}
             />
           ),
         )}

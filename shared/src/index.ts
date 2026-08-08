@@ -31,6 +31,8 @@ export type AgentEvent =
   | { type: "agent_start"; turnId: string; userMessageId: string }
   // 流式文本增量 (token 级, 前端拼接渲染; 协议层不节流)
   | { type: "message_delta"; turnId: string; messageId: string; delta: string }
+  // 流式思考过程增量 (extended thinking, 默认折叠展示)
+  | { type: "thinking_delta"; turnId: string; messageId: string; delta: string }
   | { type: "message_complete"; turnId: string; messageId: string }
 
   // 工具调用: 卡片单一事实源

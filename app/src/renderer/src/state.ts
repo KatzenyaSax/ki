@@ -63,6 +63,8 @@ export interface UiState {
   model: string;
   /** 思考级别 */
   thinking: ThinkingLevel;
+  /** 思考过程 (messageId → 累积文本, 仅流式期间存在, 不持久化) */
+  thinkingMap: Record<string, string>;
   /** 全部历史工作空间 + 会话 (侧边栏树) */
   workspaces: WorkspaceSummary[];
   /** 切换工作空间后待恢复的会话文件; "new" = 开新会话 */
@@ -92,6 +94,7 @@ const initialState: UiState = {
   contextWindow: 200_000,
   model: DEFAULT_MODEL,
   thinking: DEFAULT_THINKING,
+  thinkingMap: {},
   workspaces: [],
   pendingResume: null,
 };
@@ -147,6 +150,10 @@ export function reducer(state: UiState, action: Action): UiState {
           const idx = messages.findIndex((m) => m.id === e.messageId);
           messages[idx] = msg!;
           return { ...state, messages, streamingId: e.messageId };
+        }
+        case "thinking_delta": {
+          const prev = state.thinkingMap[e.messageId] ?? "";
+          return { ...state, thinkingMap: { ...state.thinkingMap, [e.messageId]: prev + e.delta } };
         }
         case "message_complete":
           return { ...state, streamingId: null };
@@ -231,6 +238,7 @@ export function reducer(state: UiState, action: Action): UiState {
             sessionTitle: data.session.title,
             sessionFile: data.session.sessionFile,
             cards: {},
+            thinkingMap: {},
             streamingId: null,
             busy: false,
           };
@@ -259,7 +267,7 @@ export function reducer(state: UiState, action: Action): UiState {
 
     case "workspace-switching":
       // 立即切 workspace + 清空旧会话视图; 等 hello 后 resume/new_session
-      return { ...state, workspace: action.path, pendingResume: action.resume ?? null, messages: [], cards: {}, sessionTitle: "", usage: null, streamingId: null, busy: false };
+      return { ...state, workspace: action.path, pendingResume: action.resume ?? null, messages: [], cards: {}, thinkingMap: {}, sessionTitle: "", usage: null, streamingId: null, busy: false };
 
     case "workspace-switched":
       return { ...state, pendingResume: null };

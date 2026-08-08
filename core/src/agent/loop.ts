@@ -158,11 +158,15 @@ export class AgentLoop {
       let partialText = "";
 
       const stream = this.#streamWithRetry(request);
+      let partialThinking = "";
       try {
         for await (const ev of stream) {
           if (ev.type === "text") {
             partialText += ev.delta;
             this.emit({ type: "message_delta", turnId, messageId: assistantMessageId, delta: ev.delta });
+          } else if (ev.type === "thinking") {
+            partialThinking += ev.delta;
+            this.emit({ type: "thinking_delta", turnId, messageId: assistantMessageId, delta: ev.delta });
           } else if (ev.type === "tool_use") {
             toolUses.push(ev);
           } else if (ev.type === "usage") {

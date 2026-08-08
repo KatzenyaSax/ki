@@ -20,6 +20,7 @@ export interface ProviderMessage {
 
 export type ProviderEvent =
   | { type: "text"; delta: string }
+  | { type: "thinking"; delta: string } // extended thinking 增量
   | { type: "tool_use"; id: string; name: string; input: unknown }
   | { type: "usage"; usage: Usage };
 

@@ -216,6 +216,27 @@ test("loop: 超过轮次上限 → error 事件 (R2-4 安全网)", async () => {
   }
 });
 
+test("loop: 思考过程增量 → thinking_delta 事件", async () => {
+  const scenario: FakeStep[][] = [
+    [
+      { type: "thinking", delta: "用户想要一个" },
+      { type: "thinking", delta: "列表。" },
+      { type: "text", delta: "好的。" },
+    ],
+  ];
+  const h = makeLoop(new FakeProvider(scenario));
+  try {
+    await h.loop.runTurn("hi");
+    const deltas = h.events.ofType("thinking_delta");
+    assert.equal(deltas.length, 2);
+    assert.equal(deltas[0]!.delta + deltas[1]!.delta, "用户想要一个列表。");
+    // 思考与正文是不同事件流
+    assert.ok(h.events.ofType("message_delta").length >= 1);
+  } finally {
+    cleanupTempDir(h.dir);
+  }
+});
+
 test("loop: 系统提示词包含工具 snippet 与 XML 上下文文件", async () => {
   const h = makeLoop(new FakeProvider(FAKE_SCENARIOS.textOnly), {
     contextFilesContent:
