@@ -33,6 +33,7 @@ export function Sidebar({ app }: { app: KiApp }) {
     newSessionIn,
     switchWorkspace,
     refreshWorkspaces,
+    deleteWorkspace,
   } = app;
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
 
@@ -43,6 +44,12 @@ export function Sidebar({ app }: { app: KiApp }) {
     if (next.has(ws)) next.delete(ws);
     else next.add(ws);
     setCollapsed(next);
+  };
+
+  const handleDeleteWs = (ws: string, name: string, count: number) => {
+    if (window.confirm(`删除工作空间「${name}」及其全部 ${count} 个会话？此操作不可撤销。`)) {
+      deleteWorkspace(ws);
+    }
   };
 
   const handleDelete = (file: string, title: string) => {
@@ -73,6 +80,17 @@ export function Sidebar({ app }: { app: KiApp }) {
                 <span className="ws-icon">{active ? "🟢" : "📁"}</span>
                 <span className="ws-name">{basename(ws.workspace)}</span>
                 <span className="ws-count">{ws.sessions.length}</span>
+                <span
+                  className="ws-del"
+                  role="button"
+                  title="删除此工作空间"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleDeleteWs(ws.workspace, basename(ws.workspace), ws.sessions.length);
+                  }}
+                >
+                  🗑
+                </span>
                 <span
                   className="ws-add"
                   role="button"

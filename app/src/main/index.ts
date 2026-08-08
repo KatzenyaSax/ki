@@ -81,8 +81,9 @@ ipcMain.handle("settings:set", (_e, s: Partial<KiSettings>) => {
   saveSettings(merged);
   if (s.workspace !== undefined && s.workspace !== workspace) {
     workspace = s.workspace;
-    startKernel();
-  } else if (s.apiKey !== undefined || s.model !== undefined) {
+    if (workspace) startKernel();
+    else host.stop(); // 清空工作空间 → 停止内核
+  } else if (s.apiKey !== undefined || s.model !== undefined || s.baseUrl !== undefined || s.contextWindow !== undefined) {
     startKernel(); // 设置变更 → 重启内核
   }
 });

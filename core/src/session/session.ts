@@ -262,6 +262,26 @@ export class SessionManager {
   }
 }
 
+/** 按 .workspace 标记定位工作空间目录 (防误删: 只匹配标记一致的目录) */
+export function findWorkspaceDir(workspace: string, baseDir?: string): string | null {
+  const root = baseDir ?? path.join(os.homedir(), ".ki", "sessions");
+  const target = path.resolve(workspace);
+  if (!fs.existsSync(root)) return null;
+  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const marker = path.join(root, entry.name, ".workspace");
+    if (!fs.existsSync(marker)) continue;
+    try {
+      if (fs.readFileSync(marker, "utf8").trim() === target) {
+        return path.join(root, entry.name);
+      }
+    } catch {
+      // 忽略损坏标记
+    }
+  }
+  return null;
+}
+
 /** 全部历史工作空间 + 各自会话 (侧边栏树, 按最近会话时间倒序) */
 export function listAllWorkspaces(baseDir?: string): WorkspaceSummary[] {
   const root = baseDir ?? path.join(os.homedir(), ".ki", "sessions");

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import { Session, SessionManager, listAllWorkspaces } from "./session.js";
+import { Session, SessionManager, listAllWorkspaces, findWorkspaceDir } from "./session.js";
 import { makeTempDir, cleanupTempDir } from "../test-utils.js";
 
 test("Session: 写入与重放 (resume) 保持一致", () => {
@@ -83,6 +83,24 @@ test("listAllWorkspaces: 扫描全部工作空间与会话 (按最近会话倒�
     // 无 .workspace 标记的目录被忽略
     fs.mkdirSync(path.join(base, "no-marker"), { recursive: true });
     assert.equal(listAllWorkspaces(base).length, 2);
+  } finally {
+    cleanupTempDir(base);
+  }
+});
+
+test("findWorkspaceDir: 按标记定位目录 (防误删)", () => {
+  const base = makeTempDir();
+  try {
+    const ws = path.join(base, "proj");
+    const hash = crypto.createHash("sha1").update(path.resolve(ws)).digest("hex").slice(0, 8);
+    const dir = path.join(base, hash);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, ".workspace"), path.resolve(ws), "utf8");
+    // 无标记目录不被匹配
+    fs.mkdirSync(path.join(base, "ghost"), { recursive: true });
+
+    assert.equal(findWorkspaceDir(ws, base), dir);
+    assert.equal(findWorkspaceDir(path.join(base, "other"), base), null);
   } finally {
     cleanupTempDir(base);
   }

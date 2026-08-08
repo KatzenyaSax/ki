@@ -312,6 +312,7 @@ export interface KiApp {
   switchWorkspace: (path: string, resume?: string | "new" | null) => void;
   createWorkspace: () => Promise<void>;
   newSessionIn: (path: string) => void;
+  deleteWorkspace: (path: string) => void;
 }
 
 export function useKiApp(): KiApp {
@@ -320,6 +321,7 @@ export function useKiApp(): KiApp {
   const stateRef = useRef(state);
   stateRef.current = state;
   const pendingResumeRef = useRef<string | null>(null);
+  const pendingDeleteRef = useRef<string | null>(null);
 
   const send = useCallback((msg: unknown) => {
     void window.ki.send(msg);
@@ -350,6 +352,13 @@ export function useKiApp(): KiApp {
           request("list_sessions");
           request("list_workspaces");
           resumed = true;
+        }
+        // 切换完成后删除旧工作空间 (RPC 保护: 不允许删活动空间)
+        if (pendingDeleteRef.current) {
+          const victim = pendingDeleteRef.current;
+          pendingDeleteRef.current = null;
+          request("delete_workspace", { workspace: victim });
+          request("list_workspaces");
         }
         return;
       }
@@ -477,5 +486,25 @@ export function useKiApp(): KiApp {
     [newSession, switchWorkspace],
   );
 
-  return { state, send, request, confirm, sendPrompt, interrupt, refreshSessions, newSession, resumeSession, deleteSession, setAutoApprove, dismissNotice, toggleSettings, refreshSettings, setThinking, refreshWorkspaces, switchWorkspace, createWorkspace, newSessionIn };
+  /** 删除工作空间: 活跃空间先切走 (hello 后删), 其余直接删 */
+  const deleteWorkspace = useCallback(
+    (path: string) => {
+      if (path === stateRef.current?.workspace) {
+        pendingDeleteRef.current = path;
+        const others = (stateRef.current?.workspaces ?? []).filter((w) => w.workspace !== path);
+        if (others.length > 0) {
+          switchWorkspace(others[0]!.workspace, null);
+        } else {
+          // 没有其他空间 → 清空工作空间 (回 Onboarding)
+          void window.ki.setSettings({ workspace: null }).then(() => refreshSettings());
+        }
+      } else {
+        request("delete_workspace", { workspace: path });
+        refreshWorkspaces();
+      }
+    },
+    [switchWorkspace, request, refreshWorkspaces, refreshSettings],
+  );
+
+  return { state, send, request, confirm, sendPrompt, interrupt, refreshSessions, newSession, resumeSession, deleteSession, setAutoApprove, dismissNotice, toggleSettings, refreshSettings, setThinking, refreshWorkspaces, switchWorkspace, createWorkspace, newSessionIn, deleteWorkspace };
 }

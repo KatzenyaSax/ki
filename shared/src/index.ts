@@ -76,6 +76,7 @@ export type Request =
   | { id: string; type: "resume"; sessionFile?: string } // 缺省 = 最近会话
   | { id: string; type: "list_sessions" }
   | { id: string; type: "list_workspaces" } // 全部历史工作空间 + 各自会话
+  | { id: string; type: "delete_workspace"; workspace: string } // 删除整个工作空间 (全部会话)
   | { id: string; type: "delete_session"; sessionFile: string };
 
 export type ConfirmDecision = "allow" | "reject" | "allow_session";

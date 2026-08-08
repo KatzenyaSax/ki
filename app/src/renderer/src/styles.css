@@ -170,8 +170,22 @@ body {
   visibility: hidden;
 }
 
-.ws-head:hover .ws-add {
+.ws-del {
+  font-size: 12px;
+  padding: 0 4px;
+  border-radius: 4px;
+  visibility: hidden;
+  opacity: 0.6;
+}
+
+.ws-head:hover .ws-add,
+.ws-head:hover .ws-del {
   visibility: visible;
+}
+
+.ws-del:hover {
+  opacity: 1;
+  background: #fde8e8;
 }
 
 .ws-add:hover {

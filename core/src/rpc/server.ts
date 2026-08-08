@@ -3,8 +3,9 @@ import type { AgentEvent, Request, Response, SessionInfo } from "@ki/shared";
 import { PROTOCOL_VERSION } from "@ki/shared";
 import type { AgentLoop } from "../agent/loop.js";
 import type { SessionManager } from "../session/session.js";
-import { listAllWorkspaces } from "../session/session.js";
+import { findWorkspaceDir, listAllWorkspaces } from "../session/session.js";
 import type { Session } from "../session/session.js";
+import fs from "node:fs";
 
 /**
  * RPC Server (docs/design/protocol.md, ADR-0001):
@@ -151,8 +152,21 @@ export class RpcServer {
         return;
       }
       case "list_workspaces": {
-        const { listAllWorkspaces } = await import("../session/session.js");
         respond({ workspaces: listAllWorkspaces() });
+        return;
+      }
+      case "delete_workspace": {
+        const { workspace } = msg as { workspace: string };
+        if (workspace === this.deps.workspace) {
+          // 保护: 不允许删除当前活动工作空间 (前端会先切换)
+          fail("api", "不能删除当前活动的工作空间, 请先切换到其他工作空间");
+          return;
+        }
+        const dir = findWorkspaceDir(workspace);
+        if (dir) {
+          fs.rmSync(dir, { recursive: true, force: true });
+        }
+        respond();
         return;
       }
       case "delete_session": {
