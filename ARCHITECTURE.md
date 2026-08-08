@@ -53,8 +53,9 @@
 
 - [x] **内核**: agent loop + Anthropic 流式/tool calling + 7 工具 + 权限门 + session JSONL + AGENTS.md + compaction 兜底截断（摘要路径 TODO）
 - [x] **RPC**: 内核子进程入口 (ki-kernel --mode rpc) + JSONL 协议（hello/prompt/confirm/interrupt/session 管理）
-- [ ] **桌面 App**: 聊天界面（流式消息、markdown 渲染、工具调用卡片、确认弹窗）、输入框、会话列表、设置页（API key）、工作目录选择 — 下一阶段
-- [ ] **小白体验**: 大白话确认文案、每步可视化、"本次会话自动允许"开关（协议已支持，UI 待做）
+- [x] **桌面 App**: Electron + React — 聊天界面（流式 markdown、工具卡片状态流转）、确认弹窗、会话侧边栏、设置页（API key/模型/测试连接）、工作目录选择、Onboarding 引导、崩溃自动重启
+- [x] **小白体验**: 大白话确认文案、每步可视化、"本次会话自动允许"状态条
+- [ ] **收尾项**: markdown 代码高亮 (shiki)、应用打包分发 (electron-builder)、compaction 摘要路径 (haiku)
 
 ## 决策记录
 
