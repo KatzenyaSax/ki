@@ -200,7 +200,12 @@ export function reducer(state: UiState, action: Action): UiState {
       return { ...state, kernelStatus: action.status, kernelDetail: action.detail };
 
     case "settings-loaded":
-      return { ...state, settings: action.settings };
+      return {
+        ...state,
+        settings: action.settings,
+        // 关键: workspace 也来自 settings, 选完文件夹后据此切换到聊天页
+        workspace: action.settings.workspace ?? state.workspace,
+      };
 
     case "set-settings-view":
       return { ...state, showSettings: action.on };
@@ -238,6 +243,7 @@ export interface KiApp {
   setAutoApprove: (on: boolean) => void;
   dismissNotice: (id: string) => void;
   toggleSettings: (on: boolean) => void;
+  refreshSettings: () => void;
 }
 
 export function useKiApp(): KiApp {
@@ -336,6 +342,10 @@ export function useKiApp(): KiApp {
   const setAutoApprove = useCallback((on: boolean) => request("set_auto_approve", { on }), [request]);
   const dismissNotice = useCallback((id: string) => dispatch({ type: "dismiss-notice", id }), []);
   const toggleSettings = useCallback((on: boolean) => dispatch({ type: "set-settings-view", on }), []);
+  /** 重新读取设置 (Onboarding 选完文件夹后调用, 触发 workspace 状态更新) */
+  const refreshSettings = useCallback(() => {
+    void window.ki.getSettings().then((s) => dispatch({ type: "settings-loaded", settings: s }));
+  }, []);
 
-  return { state, send, request, confirm, sendPrompt, interrupt, refreshSessions, newSession, resumeSession, deleteSession, setAutoApprove, dismissNotice, toggleSettings };
+  return { state, send, request, confirm, sendPrompt, interrupt, refreshSessions, newSession, resumeSession, deleteSession, setAutoApprove, dismissNotice, toggleSettings, refreshSettings };
 }

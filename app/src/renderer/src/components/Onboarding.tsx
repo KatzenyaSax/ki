@@ -13,10 +13,12 @@ export function Onboarding({ app }: { app: KiApp }) {
   const pickWorkspace = async () => {
     setBusy(true);
     try {
+      // 先保存 key/模型, 再选文件夹 (主进程启动内核时能读到完整设置)
+      await window.ki.setSettings({ apiKey: apiKey.trim() || undefined, model });
       const ws = await window.ki.pickWorkspace();
       if (ws) {
-        // 保存 API key / 模型 (可跳过)
-        void window.ki.setSettings({ apiKey: apiKey.trim() || undefined, model });
+        // 同步渲染层 workspace 状态 → 切换到聊天页
+        app.refreshSettings();
       }
     } finally {
       setBusy(false);
