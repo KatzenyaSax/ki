@@ -98,12 +98,12 @@ body {
 /* ============ 侧边栏 ============ */
 
 .sidebar {
-  width: 260px;
-  min-width: 200px;
+  flex: none;
   display: flex;
   flex-direction: column;
   background: var(--bg-raised);
   border-right: 1px solid var(--border);
+  overflow: hidden;
 }
 
 .new-session {
@@ -269,6 +269,26 @@ body {
 .sidebar-footer {
   padding: 12px;
   border-top: 1px solid var(--border);
+}
+
+/* 可拖拽分割线 */
+
+.divider {
+  width: 4px;
+  flex: none;
+  cursor: col-resize;
+  background: transparent;
+  transition: background 0.15s;
+  position: relative;
+  z-index: 10;
+}
+
+.divider:hover {
+  background: var(--accent-soft);
+}
+
+.divider.dragging {
+  background: var(--accent);
 }
 
 /* ============ 聊天主区 ============ */

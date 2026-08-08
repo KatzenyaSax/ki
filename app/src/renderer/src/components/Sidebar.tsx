@@ -23,7 +23,7 @@ function basename(p: string): string {
   return parts.at(-1) || p;
 }
 
-export function Sidebar({ app }: { app: KiApp }) {
+export function Sidebar({ app, width }: { app: KiApp; width?: number }) {
   const {
     state,
     resumeSession,
@@ -60,7 +60,7 @@ export function Sidebar({ app }: { app: KiApp }) {
   };
 
   return (
-    <aside className="sidebar">
+    <aside className="sidebar" style={width ? { width } : undefined}>
       <button className="btn new-session" onClick={() => void createWorkspace()}>
         ＋ 创建新的工作空间
       </button>

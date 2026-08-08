@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import { useKiApp } from "./state.js";
 import { Onboarding } from "./components/Onboarding.js";
 import { Sidebar } from "./components/Sidebar.js";
@@ -5,9 +6,54 @@ import { ChatView } from "./components/ChatView.js";
 import { SettingsPage } from "./components/SettingsPage.js";
 import { EmptyGuide } from "./components/EmptyGuide.js";
 
+const SIDEBAR_MIN = 180;
+const SIDEBAR_MAX = 480;
+const SIDEBAR_DEFAULT = 260;
+const SIDEBAR_KEY = "ki.sidebarWidth";
+
+/** 侧边栏与主区之间的可拖拽分割线 (宽度持久化到 localStorage) */
 export function App() {
   const app = useKiApp();
   const { state } = app;
+  const [sidebarWidth, setSidebarWidth] = useState(() => {
+    const saved = Number.parseInt(localStorage.getItem(SIDEBAR_KEY) ?? "", 10);
+    return Number.isFinite(saved) && saved >= SIDEBAR_MIN && saved <= SIDEBAR_MAX ? saved : SIDEBAR_DEFAULT;
+  });
+  const widthRef = useRef(sidebarWidth);
+  widthRef.current = sidebarWidth;
+  const [dragging, setDragging] = useState(false);
+
+  const onDividerMouseDown = (e: React.MouseEvent) => {
+    e.preventDefault();
+    setDragging(true);
+    const startX = e.clientX;
+    const startW = widthRef.current;
+    document.body.style.userSelect = "none";
+    const onMove = (ev: MouseEvent) => {
+      const w = Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, startW + (ev.clientX - startX)));
+      setSidebarWidth(w);
+    };
+    const onUp = () => {
+      setDragging(false);
+      document.body.style.userSelect = "";
+      localStorage.setItem(SIDEBAR_KEY, String(widthRef.current));
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  // 双击分割线恢复默认宽度
+  useEffect(() => {
+    const onDbl = () => {
+      setSidebarWidth(SIDEBAR_DEFAULT);
+      localStorage.setItem(SIDEBAR_KEY, String(SIDEBAR_DEFAULT));
+    };
+    const el = document.getElementById("sidebar-divider");
+    el?.addEventListener("dblclick", onDbl);
+    return () => el?.removeEventListener("dblclick", onDbl);
+  }, []);
 
   // R6-1: 无工作目录 → 首次启动引导
   if (!state.workspace) {
@@ -23,7 +69,13 @@ export function App() {
 
   return (
     <div className="app">
-      <Sidebar app={app} />
+      <Sidebar app={app} width={sidebarWidth} />
+      <div
+        id="sidebar-divider"
+        className={`divider${dragging ? " dragging" : ""}`}
+        onMouseDown={onDividerMouseDown}
+        title="拖动调整侧边栏宽度 · 双击恢复默认"
+      />
       {main}
     </div>
   );
