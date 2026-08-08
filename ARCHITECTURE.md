@@ -55,7 +55,8 @@
 - [x] **RPC**: 内核子进程入口 (ki-kernel --mode rpc) + JSONL 协议（hello/prompt/confirm/interrupt/session 管理）
 - [x] **桌面 App**: Electron + React — 聊天界面（流式 markdown、工具卡片状态流转）、确认弹窗、会话侧边栏、设置页（API key/模型/测试连接）、工作目录选择、Onboarding 引导、崩溃自动重启
 - [x] **小白体验**: 大白话确认文案、每步可视化、"本次会话自动允许"状态条
-- [ ] **收尾项**: markdown 代码高亮 (shiki)、应用打包分发 (electron-builder)、compaction 摘要路径 (haiku)
+- [x] **打包分发**: esbuild 内核单文件 + electron-builder NSIS 安装包 (`app/release/ki Setup 0.1.0.exe`, ~80MB)
+- [ ] **收尾项**: markdown 代码高亮 (shiki)✅、应用图标、compaction 摘要路径 (haiku)
 
 ## 决策记录
 
