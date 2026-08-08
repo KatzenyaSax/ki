@@ -4,6 +4,9 @@
 
 export interface KiSettings {
   apiKey?: string;
+  /** 自定义 API 基地址 (留空 = 官方 Anthropic) */
+  baseUrl?: string;
+  /** 模型 ID (可自定义, 如 claude-sonnet-4-5 / 其他兼容模型) */
   model?: string;
   workspace?: string | null;
 }

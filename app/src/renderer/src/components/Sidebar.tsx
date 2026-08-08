@@ -28,6 +28,11 @@ export function Sidebar({ app }: { app: KiApp }) {
         ＋ 新会话
       </button>
 
+      <div className="sidebar-workspace" title={state.workspace ?? ""}>
+        <span className="sidebar-workspace-label">工作目录</span>
+        <span className="sidebar-workspace-path">{state.workspace}</span>
+      </div>
+
       <div className="session-list">
         {state.sessions.length === 0 && <div className="sidebar-empty">还没有会话</div>}
         {state.sessions.map((s) => {

@@ -2,19 +2,24 @@ import { useEffect, useState } from "react";
 import type { KiApp } from "../state.js";
 
 /**
- * 设置页 (R6-3 最小集): API key (含测试连接) + 模型选择; 工作目录查看/更换。
+ * 设置页: 自定义模型配置 (apiKey + baseUrl + model) + 工作目录 + 内核状态。
  */
 
 export function SettingsPage({ app }: { app: KiApp }) {
   const { state, toggleSettings } = app;
   const [apiKey, setApiKey] = useState(state.settings.apiKey ?? "");
-  const [model, setModel] = useState(state.settings.model ?? "sonnet");
+  const [baseUrl, setBaseUrl] = useState(state.settings.baseUrl ?? "");
+  const [model, setModel] = useState(state.settings.model ?? "claude-sonnet-4-5");
   const [saved, setSaved] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<"ok" | "fail" | null>(null);
 
   const save = async () => {
-    await window.ki.setSettings({ apiKey: apiKey.trim() || undefined, model });
+    await window.ki.setSettings({
+      apiKey: apiKey.trim() || undefined,
+      baseUrl: baseUrl.trim() || undefined,
+      model: model.trim() || undefined,
+    });
     setSaved(true);
     setTestResult(null);
     setTimeout(() => setSaved(false), 2000);
@@ -56,9 +61,9 @@ export function SettingsPage({ app }: { app: KiApp }) {
 
       <div className="settings-body">
         <section className="settings-section">
-          <h2>AI 服务</h2>
+          <h2>模型配置</h2>
           <label className="field">
-            <span>Anthropic API Key</span>
+            <span>API Key</span>
             <input
               type="password"
               value={apiKey}
@@ -68,13 +73,28 @@ export function SettingsPage({ app }: { app: KiApp }) {
             />
           </label>
           <label className="field">
-            <span>模型</span>
-            <select value={model} onChange={(e) => setModel(e.target.value)}>
-              <option value="sonnet">sonnet — 均衡之选（默认）</option>
-              <option value="opus">opus — 最强，更贵</option>
-              <option value="haiku">haiku — 最快，便宜</option>
-            </select>
+            <span>Base URL（留空 = Anthropic 官方）</span>
+            <input
+              type="text"
+              value={baseUrl}
+              placeholder="https://api.anthropic.com"
+              onChange={(e) => setBaseUrl(e.target.value)}
+              spellCheck={false}
+            />
           </label>
+          <label className="field">
+            <span>模型 ID</span>
+            <input
+              type="text"
+              value={model}
+              placeholder="claude-sonnet-4-5"
+              onChange={(e) => setModel(e.target.value)}
+              spellCheck={false}
+            />
+          </label>
+          <p className="settings-hint">
+            支持任何 Anthropic 兼容 API：填入对应的 baseUrl 与模型 ID 即可（如 DeepSeek、Kimi、通义等）。
+          </p>
           <div className="settings-actions">
             <button className="btn primary" onClick={() => void save()}>
               {saved ? "✓ 已保存" : "保存"}

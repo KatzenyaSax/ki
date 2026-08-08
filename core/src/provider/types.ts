@@ -29,6 +29,8 @@ export interface StreamRequest {
   tools: ToolDefinition[];
   model: string;
   signal: AbortSignal;
+  /** extended thinking (按思考级别映射的预算) */
+  thinking?: { enabled: boolean; budget: number };
 }
 
 export interface Provider {

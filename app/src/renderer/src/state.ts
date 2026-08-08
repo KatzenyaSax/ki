@@ -4,7 +4,9 @@ import type {
   ConfirmDecision,
   Response,
   SessionMessage,
+  ThinkingLevel,
   ToolName,
+  Usage,
 } from "@ki/shared";
 import type { KernelStatus, KiSettings } from "../../shared/bridge.js";
 
@@ -52,7 +54,18 @@ export interface UiState {
   sessions: SessionListItem[];
   streamingId: string | null;
   reqSeq: number;
+  /** 当前会话累计 token 用量 (session_info 上报, 供上下文占用条) */
+  usage: Usage | null;
+  /** 上下文窗口大小 (hello 上报) */
+  contextWindow: number;
+  /** 当前模型 (settings.model) */
+  model: string;
+  /** 思考级别 */
+  thinking: ThinkingLevel;
 }
+
+const DEFAULT_MODEL = "claude-sonnet-4-5";
+const DEFAULT_THINKING: ThinkingLevel = "medium";
 
 const initialState: UiState = {
   kernelStatus: "starting",
@@ -70,11 +83,16 @@ const initialState: UiState = {
   sessions: [],
   streamingId: null,
   reqSeq: 0,
+  usage: null,
+  contextWindow: 200_000,
+  model: DEFAULT_MODEL,
+  thinking: DEFAULT_THINKING,
 };
 
 export type Action =
   | { type: "event"; event: AgentEvent }
   | { type: "hello"; sessionFile: string }
+  | { type: "hello-meta"; contextWindow?: number }
   | { type: "response"; msg: Response }
   | { type: "status"; status: KernelStatus; detail?: string }
   | { type: "settings-loaded"; settings: KiSettings }
@@ -82,6 +100,7 @@ export type Action =
   | { type: "sessions"; sessions: SessionListItem[] }
   | { type: "local-user-msg"; text: string }
   | { type: "notice"; notice: Notice }
+  | { type: "thinking"; level: ThinkingLevel }
   | { type: "confirm-resolved" }
   | { type: "auto-approve"; on: boolean }
   | { type: "dismiss-notice"; id: string };
@@ -98,6 +117,9 @@ export function reducer(state: UiState, action: Action): UiState {
   switch (action.type) {
     case "hello":
       return { ...state, sessionFile: action.sessionFile };
+
+    case "hello-meta":
+      return { ...state, contextWindow: action.contextWindow ?? state.contextWindow };
 
     case "event": {
       const e = action.event;
@@ -169,7 +191,13 @@ export function reducer(state: UiState, action: Action): UiState {
           return { ...state, notices: [...state.notices, notice("compaction", text)] };
         }
         case "session_info":
-          return { ...state, sessionFile: e.sessionFile, sessionTitle: e.title };
+          return {
+            ...state,
+            sessionFile: e.sessionFile,
+            sessionTitle: e.title,
+            usage: e.usage ?? state.usage,
+            contextWindow: e.contextWindow ?? state.contextWindow,
+          };
         default:
           return state;
       }
@@ -206,7 +234,11 @@ export function reducer(state: UiState, action: Action): UiState {
         settings: action.settings,
         // 关键: workspace 也来自 settings, 选完文件夹后据此切换到聊天页
         workspace: action.settings.workspace ?? state.workspace,
+        model: action.settings.model ?? DEFAULT_MODEL,
       };
+
+    case "thinking":
+      return { ...state, thinking: action.level };
 
     case "set-settings-view":
       return { ...state, showSettings: action.on };
@@ -248,6 +280,7 @@ export interface KiApp {
   dismissNotice: (id: string) => void;
   toggleSettings: (on: boolean) => void;
   refreshSettings: () => void;
+  setThinking: (level: ThinkingLevel) => void;
 }
 
 export function useKiApp(): KiApp {
@@ -269,9 +302,10 @@ export function useKiApp(): KiApp {
     let prevStatus: KernelStatus = "starting";
 
     const unsubEvent = window.ki.onEvent((msg) => {
-      const m = msg as { type: string; sessionFile?: string; id?: string } & Record<string, unknown>;
+      const m = msg as { type: string; sessionFile?: string; id?: string; contextWindow?: number } & Record<string, unknown>;
       if (m.type === "hello") {
         dispatch({ type: "hello", sessionFile: String(m.sessionFile ?? "") });
+        dispatch({ type: "hello-meta", contextWindow: m.contextWindow });
         if (!resumed) {
           resumed = true;
           // R7-2: 请求完整会话, 清空重绘
@@ -357,6 +391,14 @@ export function useKiApp(): KiApp {
   const refreshSettings = useCallback(() => {
     void window.ki.getSettings().then((s) => dispatch({ type: "settings-loaded", settings: s }));
   }, []);
+  /** 思考级别 (RPC set_thinking, 下次生成生效) */
+  const setThinking = useCallback(
+    (level: ThinkingLevel) => {
+      dispatch({ type: "thinking", level });
+      request("set_thinking", { level });
+    },
+    [request],
+  );
 
-  return { state, send, request, confirm, sendPrompt, interrupt, refreshSessions, newSession, resumeSession, deleteSession, setAutoApprove, dismissNotice, toggleSettings, refreshSettings };
+  return { state, send, request, confirm, sendPrompt, interrupt, refreshSessions, newSession, resumeSession, deleteSession, setAutoApprove, dismissNotice, toggleSettings, refreshSettings, setThinking };
 }

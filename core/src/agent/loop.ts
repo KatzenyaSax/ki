@@ -2,11 +2,13 @@ import type {
   AgentEvent,
   ConfirmDecision,
   SessionInfo,
+  ThinkingLevel,
   ToolName,
   Usage,
 } from "@ki/shared";
 import type { Provider, ProviderEvent, ProviderMessage, StreamRequest } from "../provider/types.js";
 import { ProviderError } from "../provider/types.js";
+import { THINKING_BUDGETS } from "../provider/anthropic.js";
 import type { Tool } from "../tools/index.js";
 import { summarizeToolCall } from "../tools/index.js";
 import { PermissionGate } from "../perm/gate.js";
@@ -37,6 +39,8 @@ export interface AgentLoopOptions {
   maxTurns?: number;
   /** 测试用: 重试初始延迟 (默认 1000ms) */
   retryDelayMs?: number;
+  /** 初始思考级别 (默认 medium) */
+  thinkingLevel?: ThinkingLevel;
 }
 
 export class AgentLoop {
@@ -46,8 +50,11 @@ export class AgentLoop {
   private pendingConfirms = new Map<string, (d: ConfirmDecision) => void>();
   private compactedThisTurn = false;
   private omittedEarly = false; // 兜底截断后置位, 系统提示附加说明
+  private thinkingLevel: ThinkingLevel = "medium";
 
-  constructor(private readonly opts: AgentLoopOptions) {}
+  constructor(private readonly opts: AgentLoopOptions) {
+    this.thinkingLevel = opts.thinkingLevel ?? "medium";
+  }
 
   get isBusy(): boolean {
     return this.busy;
@@ -81,6 +88,11 @@ export class AgentLoop {
   setAutoApprove(on: boolean): void {
     this.opts.gate.autoApprove = on;
     this.emit({ type: "auto_approve", on });
+  }
+
+  /** 思考级别: 影响下一次生成的 thinking 预算 */
+  setThinking(level: ThinkingLevel): void {
+    this.thinkingLevel = level;
   }
 
   async runTurn(userText: string): Promise<void> {
@@ -122,6 +134,8 @@ export class AgentLoop {
       }
     } finally {
       this.busy = false;
+      // 每轮结束上报用量 (前端展示上下文占用)
+      this.#emitSessionInfo();
     }
   }
 
@@ -304,6 +318,7 @@ export class AgentLoop {
       })),
       model: this.opts.model,
       signal: this.abort.signal,
+      thinking: { enabled: this.thinkingLevel !== "off", budget: THINKING_BUDGETS[this.thinkingLevel] ?? 0 },
     };
   }
 
@@ -369,6 +384,8 @@ export class AgentLoop {
       sessionId: info.id,
       title: info.title,
       sessionFile: info.sessionFile,
+      usage: { ...this.usage },
+      contextWindow: this.opts.contextWindow ?? 200_000,
     });
   }
 

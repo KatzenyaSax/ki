@@ -7,6 +7,7 @@ import path from "node:path";
 import { AgentLoop } from "../agent/loop.js";
 import { AnthropicProvider } from "../provider/anthropic.js";
 import { FakeProvider, FAKE_SCENARIOS } from "../provider/fake.js";
+import type { ThinkingLevel } from "@ki/shared";
 import { builtinTools } from "../tools/index.js";
 import { PermissionGate } from "../perm/gate.js";
 import { SessionManager } from "../session/session.js";
@@ -18,10 +19,12 @@ interface Args {
   workspace: string;
   model: string;
   apiKey?: string;
+  baseUrl?: string;
+  thinking: ThinkingLevel;
 }
 
 function parseArgs(argv: string[]): Args {
-  const args: Args = { mode: "rpc", workspace: process.cwd(), model: "sonnet" };
+  const args: Args = { mode: "rpc", workspace: process.cwd(), model: "claude-sonnet-4-5", thinking: "medium" };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     const next = (): string => argv[++i]!;
@@ -37,6 +40,12 @@ function parseArgs(argv: string[]): Args {
         break;
       case "--api-key":
         args.apiKey = next();
+        break;
+      case "--base-url":
+        args.baseUrl = next();
+        break;
+      case "--thinking":
+        args.thinking = next() as ThinkingLevel;
         break;
     }
   }
@@ -59,7 +68,7 @@ async function main(): Promise<void> {
   const provider =
     process.env.KI_PROVIDER === "fake"
       ? new FakeProvider(FAKE_SCENARIOS.lsThenReply!)
-      : new AnthropicProvider({ apiKey: args.apiKey });
+      : new AnthropicProvider({ apiKey: args.apiKey, baseURL: args.baseUrl });
   const sessionManager = SessionManager.forWorkspace(workspace);
   const session = sessionManager.open(); // 缺省恢复最近会话 (R5-3)
   const contextFiles = loadContextFiles(workspace);
@@ -79,6 +88,7 @@ async function main(): Promise<void> {
     session,
     contextFilesContent: contextFiles.content,
     emit,
+    thinkingLevel: args.thinking,
   });
 
   const server = new RpcServer({
@@ -87,10 +97,13 @@ async function main(): Promise<void> {
     sessionManager,
     getSession: () => loop.session,
     emit,
+    contextWindow: 200_000,
   });
 
   server.start();
-  process.stderr.write(`ki-kernel ready: workspace=${workspace} model=${args.model} session=${session.sessionFile}\n`);
+  process.stderr.write(
+    `ki-kernel ready: workspace=${workspace} model=${args.model} thinking=${args.thinking} session=${session.sessionFile}\n`,
+  );
 }
 
 main().catch((err) => {

@@ -1,5 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
-import type { Usage } from "@ki/shared";
+import type { ThinkingLevel, Usage } from "@ki/shared";
 import type { Provider, ProviderEvent, StreamRequest, ToolDefinition } from "./types.js";
 import { ProviderError } from "./types.js";
 
@@ -11,6 +11,17 @@ export const MODEL_ALIASES: Record<string, string> = {
 };
 
 export const resolveModel = (model: string): string => MODEL_ALIASES[model] ?? model;
+
+/** 思考级别 → token 预算 (pi 同款档位, 上限 32000) */
+export const THINKING_BUDGETS: Record<ThinkingLevel, number> = {
+  off: 0,
+  minimal: 1024,
+  low: 2048,
+  medium: 4096,
+  high: 8192,
+  xhigh: 16000,
+  max: 32000,
+};
 
 const toAnthropicTool = (t: ToolDefinition): Anthropic.Tool => ({
   name: t.name,
@@ -37,9 +48,11 @@ export class AnthropicProvider implements Provider {
     const stream = this.client.messages.stream(
       {
         model: resolveModel(req.model),
-        max_tokens: 8192,
+        // 思考开启时 max_tokens 必须大于预算
+        max_tokens: req.thinking?.enabled ? req.thinking.budget + 8192 : 8192,
         system: req.system,
         messages: req.messages.map(toAnthropicMessage),
+        ...(req.thinking?.enabled ? { thinking: { type: "enabled" as const, budget_tokens: req.thinking.budget } } : {}),
         ...(req.tools.length > 0 ? { tools: req.tools.map(toAnthropicTool) } : {}),
       },
       { signal: req.signal },

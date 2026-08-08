@@ -37,6 +37,7 @@ export interface RpcServerDeps {
   /** 当前会话 (loop 内部持有同一实例, 通过 loop.setSession 切换) */
   getSession: () => Session;
   emit: (event: AgentEvent) => void;
+  contextWindow: number;
 }
 
 export class RpcServer {
@@ -50,7 +51,8 @@ export class RpcServer {
       version: PROTOCOL_VERSION,
       cwd: this.deps.workspace,
       sessionFile: this.deps.getSession().sessionFile,
-      capabilities: ["confirm", "compaction", "auto_approve"],
+      capabilities: ["confirm", "compaction", "auto_approve", "thinking"],
+      contextWindow: this.deps.contextWindow,
     });
     new LineReader(process.stdin, (line) => {
       let msg: unknown;
@@ -65,7 +67,7 @@ export class RpcServer {
     });
   }
 
-  private send(msg: AgentEvent | Response | { type: "hello"; version: string; cwd: string; sessionFile: string; capabilities?: string[] }): void {
+  private send(msg: AgentEvent | Response | import("@ki/shared").HelloMessage): void {
     process.stdout.write(JSON.stringify(msg) + "\n");
   }
 
@@ -114,6 +116,16 @@ export class RpcServer {
       case "set_auto_approve": {
         const { on } = msg as { on: boolean };
         this.deps.loop.setAutoApprove(on);
+        respond();
+        return;
+      }
+      case "set_thinking": {
+        const { level } = msg as { level: string };
+        if (level !== "off" && level !== "minimal" && level !== "low" && level !== "medium" && level !== "high" && level !== "xhigh" && level !== "max") {
+          fail("api", `未知思考级别: ${level}`);
+          return;
+        }
+        this.deps.loop.setThinking(level as never);
         respond();
         return;
       }

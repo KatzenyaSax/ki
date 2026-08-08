@@ -7,14 +7,14 @@ import type { KiApp } from "../state.js";
 
 export function Onboarding({ app }: { app: KiApp }) {
   const [apiKey, setApiKey] = useState(app.state.settings.apiKey ?? "");
-  const [model, setModel] = useState(app.state.settings.model ?? "sonnet");
+  const [model, setModel] = useState(app.state.settings.model ?? "claude-sonnet-4-5");
   const [busy, setBusy] = useState(false);
 
   const pickWorkspace = async () => {
     setBusy(true);
     try {
       // 先保存 key/模型, 再选文件夹 (主进程启动内核时能读到完整设置)
-      await window.ki.setSettings({ apiKey: apiKey.trim() || undefined, model });
+      await window.ki.setSettings({ apiKey: apiKey.trim() || undefined, model: model.trim() || undefined });
       const ws = await window.ki.pickWorkspace();
       if (ws) {
         // 同步渲染层 workspace 状态 → 切换到聊天页
@@ -48,12 +48,14 @@ export function Onboarding({ app }: { app: KiApp }) {
         </label>
 
         <label className="field">
-          <span>模型</span>
-          <select value={model} onChange={(e) => setModel(e.target.value)}>
-            <option value="sonnet">sonnet — 均衡之选（默认）</option>
-            <option value="opus">opus — 最强，更贵</option>
-            <option value="haiku">haiku — 最快，便宜</option>
-          </select>
+          <span>模型 ID</span>
+          <input
+            type="text"
+            value={model}
+            placeholder="claude-sonnet-4-5"
+            onChange={(e) => setModel(e.target.value)}
+            spellCheck={false}
+          />
         </label>
 
         <button className="btn primary big" onClick={() => void pickWorkspace()} disabled={busy}>

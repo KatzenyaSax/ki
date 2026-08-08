@@ -21,6 +21,9 @@ export type ErrorCode = "auth" | "rate_limit" | "network" | "api" | "tool" | "in
 
 export type ToolStatus = "queued" | "waiting_confirm" | "running" | "done" | "failed" | "rejected";
 
+/** 思考级别 (pi 同款): 控制 extended thinking 预算 */
+export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+
 // ============ AgentEvent (内核→前端, 单向推送) ============
 
 export type AgentEvent =
@@ -51,8 +54,15 @@ export type AgentEvent =
   // compaction (预告→开始→完成)
   | { type: "compaction"; state: "started" | "completed"; foldedTurns?: number; summary?: string }
 
-  // 会话信息变化
-  | { type: "session_info"; sessionId: string; title: string; sessionFile: string };
+  // 会话信息变化 (含 token 用量, 供前端展示上下文占用)
+  | {
+      type: "session_info";
+      sessionId: string;
+      title: string;
+      sessionFile: string;
+      usage?: Usage;
+      contextWindow?: number;
+    };
 
 // ============ Request (前端→内核) ============
 
@@ -61,6 +71,7 @@ export type Request =
   | { id: string; type: "confirm_answer"; confirmId: string; decision: "allow" | "reject" | "allow_session" }
   | { id: string; type: "interrupt" }
   | { id: string; type: "set_auto_approve"; on: boolean } // R4-2: 状态条开关
+  | { id: string; type: "set_thinking"; level: ThinkingLevel } // 思考级别 (下次生成生效)
   | { id: string; type: "new_session" }
   | { id: string; type: "resume"; sessionFile?: string } // 缺省 = 最近会话
   | { id: string; type: "list_sessions" }
@@ -82,6 +93,7 @@ export interface HelloMessage {
   cwd: string;
   sessionFile: string;
   capabilities?: string[];
+  contextWindow?: number;
 }
 
 export interface HelloAck {

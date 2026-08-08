@@ -150,12 +150,27 @@ function ConfirmDialog({ app }: { app: KiApp }) {
 
 // ============ 输入框 ============
 
+const THINKING_OPTIONS: { level: "off" | "low" | "medium" | "high" | "max"; label: string }[] = [
+  { level: "off", label: "关闭" },
+  { level: "low", label: "低" },
+  { level: "medium", label: "中" },
+  { level: "high", label: "高" },
+  { level: "max", label: "最高" },
+];
+
 function Composer({ app }: { app: KiApp }) {
-  const { state, sendPrompt, interrupt, toggleSettings } = app;
+  const { state, sendPrompt, interrupt, toggleSettings, setThinking } = app;
   const [text, setText] = useState("");
   const taRef = useRef<HTMLTextAreaElement>(null);
 
   const canSend = text.trim().length > 0 && !state.busy;
+
+  // 上下文占用 (usage 累计 / contextWindow)
+  const usage = state.usage;
+  const usedTokens = usage ? usage.inputTokens + usage.outputTokens : 0;
+  const ctxPct = Math.min(100, Math.round((usedTokens / state.contextWindow) * 100));
+  const ctxColor = ctxPct >= 85 ? "red" : ctxPct >= 60 ? "yellow" : "green";
+  const ctxLabel = usage ? `${(usedTokens / 1000).toFixed(1)}k / ${(state.contextWindow / 1000).toFixed(0)}k` : "-";
 
   const submit = () => {
     if (state.busy) return;
@@ -183,6 +198,29 @@ function Composer({ app }: { app: KiApp }) {
           尚未设置 API key，<a onClick={() => toggleSettings(true)}>去设置</a>
         </div>
       )}
+      <div className="composer-meta">
+        <span className="model-chip" title="当前模型 (可在设置中修改)">
+          {state.model}
+        </span>
+        <span className="thinking-group" title="思考级别 — 越高思考越久，回答质量越高">
+          <span className="thinking-label">思考</span>
+          {THINKING_OPTIONS.map((o) => (
+            <button
+              key={o.level}
+              className={`thinking-btn${state.thinking === o.level ? " active" : ""}`}
+              onClick={() => setThinking(o.level)}
+            >
+              {o.label}
+            </button>
+          ))}
+        </span>
+        <span className={`ctx-usage ${ctxColor}`} title="上下文窗口占用 (token)">
+          <span className="ctx-bar">
+            <span className={`ctx-fill ${ctxColor}`} style={{ width: `${Math.max(2, ctxPct)}%` }} />
+          </span>
+          上下文 {ctxPct}% · {ctxLabel}
+        </span>
+      </div>
       <textarea
         ref={taRef}
         className="composer-input"

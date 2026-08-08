@@ -22,6 +22,7 @@ export interface KernelHostOptions extends KernelHostEvents {
 export interface KernelStartOptions {
   workspace: string;
   apiKey?: string;
+  baseUrl?: string;
   model?: string;
 }
 
@@ -77,9 +78,10 @@ export class KernelHost {
         "--workspace",
         opts.workspace,
         "--model",
-        opts.model ?? "sonnet",
+        opts.model ?? "claude-sonnet-4-5",
         "--api-key",
         opts.apiKey ?? "",
+        ...(opts.baseUrl ? ["--base-url", opts.baseUrl] : []),
       ],
       {
         cwd: this.opts.appRoot,
