@@ -225,18 +225,19 @@ export function reducer(state: UiState, action: Action): UiState {
       if (msg.ok) {
         const data = msg.data as
           | {
-              session?: { messages: SessionMessage[]; title: string; sessionFile: string };
+              session?: { messages: SessionMessage[]; title: string; sessionFile: string; usage?: Usage };
               sessions?: SessionListItem[];
               workspaces?: WorkspaceSummary[];
             }
           | undefined;
         if (data?.session) {
-          // resume / new_session: 清空重绘 (R7-2)
+          // resume / new_session: 清空重绘 (R7-2); usage 从持久化恢复 (重启后不归零)
           return {
             ...state,
             messages: data.session.messages,
             sessionTitle: data.session.title,
             sessionFile: data.session.sessionFile,
+            usage: data.session.usage ?? state.usage,
             cards: {},
             thinkingMap: {},
             streamingId: null,
