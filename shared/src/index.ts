@@ -124,6 +124,8 @@ export type SessionMessage =
       text: string;
       ts: number;
       interrupted?: boolean;
+      /** 思考过程全文 (persisted: 重启后仍可展开查看) */
+      thinking?: string;
       toolCalls: SessionToolCall[];
     };
 

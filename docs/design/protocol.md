@@ -25,7 +25,7 @@ type AgentEvent =
   | { type: "agent_start"; turnId: string; userMessageId: string }
   // 流式文本增量 (token 级, 前端拼接渲染; R5-2: 协议层不节流)
   | { type: "message_delta"; turnId: string; messageId: string; delta: string }
-  // 流式思考过程增量 (extended thinking; 前端按 messageId 累积, 默认折叠展示, 不持久化)
+  // 流式思考过程增量 (extended thinking; 前端按 messageId 累积, 默认折叠展示; 随 assistant 消息持久化)
   | { type: "thinking_delta"; turnId: string; messageId: string; delta: string }
   | { type: "message_complete"; turnId: string; messageId: string }
 

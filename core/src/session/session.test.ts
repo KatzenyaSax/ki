@@ -35,6 +35,30 @@ test("Session: 写入与重放 (resume) 保持一致", () => {
   }
 });
 
+test("Session: 思考过程持久化 (重启后可恢复)", () => {
+  const dir = makeTempDir();
+  try {
+    const file = path.join(dir, "s.jsonl");
+    const s = Session.create(file);
+    s.appendUser("问个问题");
+    s.appendAssistant("a1", "回答", [], false, "思考过程全文");
+    s.appendAssistant("a2", "", [{ id: "c1", tool: "ls", params: {}, summary: "列出" }], false, "先思考再行动");
+    s.appendToolResult("c1", "ok");
+
+    // 重放 (模拟重启)
+    const reopened = Session.open(file);
+    const msgs = reopened.getMessages();
+    const a1 = msgs[1]!;
+    const a2 = msgs[2]!;
+    if (a1.role !== "assistant" || a2.role !== "assistant") throw new Error("unreachable");
+    assert.equal(a1.thinking, "思考过程全文");
+    assert.equal(a2.thinking, "先思考再行动");
+    assert.equal(a2.toolCalls[0]!.status, "done");
+  } finally {
+    cleanupTempDir(dir);
+  }
+});
+
 test("Session: 拒绝与失败的状态标记", () => {
   const dir = makeTempDir();
   try {

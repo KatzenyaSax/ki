@@ -180,9 +180,9 @@ export class AgentLoop {
         }
       } catch (err) {
         if (isAbortError(err)) {
-          // R2-3: 中断 — 已生成部分保留并标记"已中断"
-          if (partialText.trim()) {
-            this.#session.appendAssistant(assistantMessageId, partialText, [], true);
+          // R2-3: 中断 — 已生成部分保留并标记"已中断" (含思考过程)
+          if (partialText.trim() || partialThinking.trim()) {
+            this.#session.appendAssistant(assistantMessageId, partialText, [], true, partialThinking || undefined);
           }
           this.emit({ type: "interrupted", turnId, partialMessage: partialText || undefined });
           return;
@@ -195,8 +195,8 @@ export class AgentLoop {
 
       if (toolUses.length === 0) {
         // 主终止条件: 模型不再调用工具
-        if (partialText.trim()) {
-          this.#session.appendAssistant(assistantMessageId, partialText, []);
+        if (partialText.trim() || partialThinking.trim()) {
+          this.#session.appendAssistant(assistantMessageId, partialText, [], false, partialThinking || undefined);
         }
         this.emit({ type: "agent_done", turnId, usage: this.usage });
         return;
@@ -212,6 +212,8 @@ export class AgentLoop {
           params: tu.input,
           summary: summarizeToolCall(tu.name as ToolName, tu.input),
         })),
+        false,
+        partialThinking || undefined,
       );
       for (const tu of toolUses) {
         await this.#executeTool(turnId, tu);

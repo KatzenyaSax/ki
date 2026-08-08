@@ -63,8 +63,10 @@ function UserMessage({ msg }: { msg: SessionMessage }) {
   );
 }
 
-function AssistantMessage({ msg, streaming, cards, thinking }: { msg: SessionMessage; streaming: boolean; cards: Record<string, ToolCardState>; thinking?: string }) {
+function AssistantMessage({ msg, streaming, cards, liveThinking }: { msg: SessionMessage; streaming: boolean; cards: Record<string, ToolCardState>; liveThinking?: string }) {
   if (msg.role !== "assistant") return null;
+  // 持久化的思考 (msg.thinking) 优先; 流式期间的用 liveThinking
+  const thinking = msg.thinking ?? liveThinking;
   return (
     <div className="msg-row assistant">
       <div className="msg-avatar">ki</div>
@@ -344,7 +346,7 @@ export function ChatView({ app }: { app: KiApp }) {
               msg={m}
               streaming={m.id === streamingId}
               cards={state.cards}
-              thinking={state.thinkingMap[m.id]}
+              liveThinking={state.thinkingMap[m.id]}
             />
           ),
         )}
