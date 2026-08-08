@@ -3,6 +3,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { SessionMessage, ToolName } from "@ki/shared";
 import type { KiApp, Notice, ToolCardState } from "../state.js";
+import { CodeBlock } from "./CodeBlock.js";
 
 /**
  * 聊天主视图 (R6-1 布局中部):
@@ -71,7 +72,23 @@ function AssistantMessage({ msg, streaming, cards }: { msg: SessionMessage; stre
         {msg.interrupted && <div className="msg-interrupted-tag">已中断</div>}
         {msg.text.trim() ? (
           <div className="msg-bubble assistant">
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.text}</ReactMarkdown>
+            <ReactMarkdown
+              remarkPlugins={[remarkGfm]}
+              components={{
+                // 带语言标注的代码块 → CodeBlock (自带 pre); 其余保留默认渲染
+                pre({ children }) {
+                  const codeEl = children as React.ReactElement<{ className?: string; children?: React.ReactNode }>;
+                  const match = /language-(\w+)/.exec(codeEl?.props?.className ?? "");
+                  if (match) {
+                    const code = String(codeEl?.props?.children ?? "").replace(/\n$/, "");
+                    return <CodeBlock code={code} lang={match[1] ?? "text"} />;
+                  }
+                  return <pre>{children}</pre>;
+                },
+              }}
+            >
+              {msg.text}
+            </ReactMarkdown>
             {streaming && <span className="cursor">▍</span>}
           </div>
         ) : (

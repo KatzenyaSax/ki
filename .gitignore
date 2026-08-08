@@ -5,3 +5,4 @@ out/
 .ki/
 *.log
 .DS_Store
+.gstack/

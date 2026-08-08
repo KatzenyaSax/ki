@@ -278,7 +278,7 @@ body {
 }
 
 .msg-content {
-  max-width: 82%;
+  max-width: 86%;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -286,7 +286,6 @@ body {
 }
 
 .msg-bubble {
-  padding: 10px 14px;
   border-radius: var(--radius);
 }
 
@@ -295,21 +294,112 @@ body {
   color: #fff;
   white-space: pre-wrap;
   word-break: break-word;
+  padding: 10px 16px;
+  border-bottom-right-radius: 4px;
 }
 
+/* Claude Desktop 风格: 无边框宽松正文 */
 .msg-bubble.assistant {
-  background: var(--bg-raised);
-  border: 1px solid var(--border);
+  background: transparent;
+  border: none;
+  padding: 2px 4px;
   word-break: break-word;
+  line-height: 1.75;
+  font-size: 14.5px;
+}
+
+.msg-bubble.assistant > *:first-child {
+  margin-top: 0;
+}
+
+.msg-bubble.assistant > *:last-child {
+  margin-bottom: 0;
+}
+
+.msg-bubble.assistant h1,
+.msg-bubble.assistant h2,
+.msg-bubble.assistant h3,
+.msg-bubble.assistant h4 {
+  margin: 1.2em 0 0.5em;
+  line-height: 1.3;
+}
+
+.msg-bubble.assistant h1 {
+  font-size: 1.35em;
+}
+
+.msg-bubble.assistant h2 {
+  font-size: 1.22em;
+}
+
+.msg-bubble.assistant h3 {
+  font-size: 1.1em;
+}
+
+.msg-bubble.assistant p {
+  margin: 0.6em 0;
+}
+
+.msg-bubble.assistant ul,
+.msg-bubble.assistant ol {
+  margin: 0.6em 0;
+  padding-left: 1.6em;
+}
+
+.msg-bubble.assistant li {
+  margin: 0.25em 0;
+}
+
+.msg-bubble.assistant blockquote {
+  border-left: 3px solid var(--border);
+  margin: 0.8em 0;
+  padding: 2px 14px;
+  color: var(--text-dim);
+}
+
+.msg-bubble.assistant hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 1em 0;
 }
 
 .msg-bubble.assistant pre {
   background: #16161a;
   border: 1px solid var(--border);
   border-radius: 8px;
-  padding: 10px;
+  padding: 12px;
   overflow-x: auto;
   font-size: 12.5px;
+  margin: 0.8em 0;
+}
+
+/* shiki 高亮代码块 (CodeBlock) */
+.code-block {
+  margin: 0.8em 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.code-block .shiki {
+  margin: 0;
+  padding: 12px;
+  overflow-x: auto;
+  background: #16161a !important;
+  font-family: "Cascadia Code", Consolas, monospace;
+}
+
+.code-block .shiki code {
+  font-family: inherit;
+}
+
+.code-block > pre:not(.shiki) {
+  margin: 0;
+  background: #16161a;
+  padding: 12px;
+  overflow-x: auto;
 }
 
 .msg-bubble.assistant code {
@@ -319,18 +409,21 @@ body {
 
 .msg-bubble.assistant :not(pre) > code {
   background: #16161a;
+  border: 1px solid var(--border);
   border-radius: 4px;
-  padding: 1px 5px;
+  padding: 1px 6px;
+  font-size: 12.5px;
 }
 
 .msg-bubble.assistant table {
   border-collapse: collapse;
+  margin: 0.8em 0;
 }
 
 .msg-bubble.assistant th,
 .msg-bubble.assistant td {
   border: 1px solid var(--border);
-  padding: 4px 10px;
+  padding: 5px 12px;
 }
 
 .msg-bubble.assistant a {
