@@ -81,6 +81,7 @@ export type Action =
   | { type: "set-settings-view"; on: boolean }
   | { type: "sessions"; sessions: SessionListItem[] }
   | { type: "local-user-msg"; text: string }
+  | { type: "notice"; notice: Notice }
   | { type: "confirm-resolved" }
   | { type: "auto-approve"; on: boolean }
   | { type: "dismiss-notice"; id: string };
@@ -218,6 +219,9 @@ export function reducer(state: UiState, action: Action): UiState {
       return { ...state, messages: [...state.messages, msg] };
     }
 
+    case "notice":
+      return { ...state, notices: [...state.notices, action.notice] };
+
     case "confirm-resolved":
       return { ...state, pendingConfirm: null };
 
@@ -281,14 +285,18 @@ export function useKiApp(): KiApp {
         return;
       }
       dispatch({ type: "event", event: msg as AgentEvent });
+      // 会话信息变化 (标题更新等) → 刷新侧边栏列表
+      if ((msg as AgentEvent).type === "session_info") request("list_sessions");
     });
 
     const unsubStatus = window.ki.onStatus((status, detail) => {
       dispatch({ type: "status", status, detail });
-      if (prevStatus === "restarting" && status === "starting") {
-        // 崩溃后自动重启完成 (R5-3)
-        dispatch({ type: "event", event: { type: "error", code: "internal", message: "连接已恢复", retryable: false } });
-        dispatch({ type: "dismiss-notice", id: "x" });
+      // 就绪/恢复: 短暂提示后自动消失 (Bug 1: 启动横幅不再永远挂着)
+      if (status === "running" && prevStatus !== "running") {
+        const text = prevStatus === "restarting" ? "🔗 连接已恢复" : "✅ AI 引擎已就绪";
+        const n: Notice = { id: crypto.randomUUID(), kind: "info", text };
+        dispatch({ type: "notice", notice: n });
+        setTimeout(() => dispatch({ type: "dismiss-notice", id: n.id }), 3000);
       }
       prevStatus = status;
     });

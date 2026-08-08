@@ -104,7 +104,10 @@ export class KernelHost {
         this.buf = this.buf.slice(idx + 1);
         if (line.trim()) {
           try {
-            this.opts.onEvent(JSON.parse(line));
+            const msg = JSON.parse(line) as { type?: string };
+            // hello 到达 = 内核就绪 (握手完成)
+            if (msg.type === "hello") this.opts.onStatus("running");
+            this.opts.onEvent(msg);
           } catch {
             // 忽略损坏行
           }

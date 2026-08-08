@@ -212,14 +212,15 @@ export class SessionManager {
       .filter((f) => f.endsWith(".jsonl"))
       .map((f) => {
         const file = path.join(this.dir, f);
+        // 标题取最后一条 meta (setTitle 追加新 meta, 后者生效)
         let title = "新会话";
-        const first = fs.readFileSync(file, "utf8").split("\n")[0];
-        if (first) {
+        for (const line of fs.readFileSync(file, "utf8").split("\n")) {
+          if (!line.trim()) continue;
           try {
-            const meta = JSON.parse(first);
-            if (meta.kind === "meta") title = meta.title;
+            const entry = JSON.parse(line);
+            if (entry.kind === "meta") title = entry.title;
           } catch {
-            // ignore
+            // 忽略损坏行
           }
         }
         return { sessionFile: file, title, updated: fs.statSync(file).mtimeMs };

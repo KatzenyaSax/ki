@@ -63,7 +63,11 @@ test("SessionManager: 创建/列出/删除/打开最近", () => {
     s1.setTitle("会话 A");
     const s2 = mgr.create();
     s2.setTitle("会话 B");
-    assert.equal(mgr.list().length, 2);
+    const list = mgr.list();
+    assert.equal(list.length, 2);
+    // 标题反映最后一次 setTitle (追加的 meta, 而非首行的"新会话")
+    assert.equal(list.find((s) => s.sessionFile === s1.sessionFile)?.title, "会话 A");
+    assert.equal(list.find((s) => s.sessionFile === s2.sessionFile)?.title, "会话 B");
     assert.equal(mgr.open().sessionFile, s2.sessionFile); // 最近的在最前
     mgr.delete(s2.sessionFile);
     assert.equal(mgr.list().length, 1);
