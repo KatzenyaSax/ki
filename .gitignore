@@ -6,3 +6,6 @@ out/
 *.log
 .DS_Store
 .gstack/
+app/release/
+app/build/
+

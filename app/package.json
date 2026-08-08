@@ -2,13 +2,47 @@
   "name": "@ki/app",
   "version": "0.1.0",
   "private": true,
+  "description": "ki — 类 Claude Desktop 的编程助手桌面端",
+  "author": "ki",
   "type": "module",
   "main": "out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "preview": "electron-vite preview",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "dist:kernel": "esbuild ../core/src/bin/ki-kernel.ts --bundle --platform=node --format=cjs --target=node20 --external:node:* --outfile=build/kernel/ki-kernel.cjs",
+    "dist": "npm run dist:kernel && electron-vite build && electron-builder --win"
+  },
+  "build": {
+    "appId": "dev.ki.desktop",
+    "productName": "ki",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "out/**",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "build/kernel/ki-kernel.cjs",
+        "to": "kernel/ki-kernel.cjs"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "ki"
+    }
   },
   "dependencies": {
     "@ki/shared": "*",
@@ -23,7 +57,8 @@
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",
-    "electron": "^33.2.0",
+    "electron": "33.4.11",
+    "electron-builder": "^26.15.3",
     "electron-vite": "^2.3.0",
     "tsx": "^4.19.0",
     "typescript": "^5.7.0",

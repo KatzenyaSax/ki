@@ -31,6 +31,7 @@ let workspace: string | null = loadSettings().workspace ?? null;
 console.log(`[ki-main] 启动: workspace=${workspace ?? "(无)"} appPath=${app.getAppPath()}`);
 const host = new KernelHost({
   appRoot: app.getAppPath(),
+  packaged: app.isPackaged,
   onEvent: (msg) => win?.webContents.send("kernel:events", msg),
   onStatus: (status, detail) => win?.webContents.send("kernel:status", status, detail),
 });

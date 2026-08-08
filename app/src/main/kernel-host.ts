@@ -17,6 +17,8 @@ export interface KernelHostEvents {
 export interface KernelHostOptions extends KernelHostEvents {
   /** Electron 应用根目录 (app.getAppPath()), 用于定位 core 内核源码 */
   appRoot: string;
+  /** 打包模式: 内核从 process.resourcesPath 加载单文件 (无需 tsx) */
+  packaged: boolean;
 }
 
 export interface KernelStartOptions {
@@ -65,33 +67,29 @@ export class KernelHost {
     // Electron 主进程里 process.execPath 是 electron.exe;
     // 用 ELECTRON_RUN_AS_NODE=1 让它以 node 模式运行内核 (无需依赖系统 PATH 的 node)
     const node = process.execPath;
-    // 开发模式: core 是 app 的兄弟包, 直接跑 core 源码 (tsx 加载)
-    // TODO(分发): 打包时把 core 编译产物打进应用, 替换此路径解析
-    const kernelPath = path.resolve(this.opts.appRoot, "../core/src/bin/ki-kernel.ts");
-    const child = spawn(
-      node,
-      [
-        "--import",
-        "tsx", // 从 cwd 向上解析 (workspace hoist 到根 node_modules)
-        kernelPath,
-        "--mode",
-        "rpc",
-        "--workspace",
-        opts.workspace,
-        "--model",
-        opts.model ?? "claude-sonnet-4-5",
-        "--api-key",
-        opts.apiKey ?? "",
-        ...(opts.baseUrl ? ["--base-url", opts.baseUrl] : []),
-        ...(opts.contextWindow ? ["--context-window", String(opts.contextWindow)] : []),
-      ],
-      {
-        cwd: this.opts.appRoot,
-        env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
-        stdio: ["pipe", "pipe", "pipe"],
-        windowsHide: true,
-      },
-    );
+    const base = ["--mode", "rpc", "--workspace", opts.workspace, "--model", opts.model ?? "claude-sonnet-4-5", "--api-key", opts.apiKey ?? ""];
+    const extra = [
+      ...(opts.baseUrl ? ["--base-url", opts.baseUrl] : []),
+      ...(opts.contextWindow ? ["--context-window", String(opts.contextWindow)] : []),
+    ];
+    let args: string[];
+    let cwd: string;
+    if (this.opts.packaged) {
+      // 生产: 单文件内核 (esbuild bundle, CJS), 随应用分发在 resources/kernel/
+      args = [path.join(process.resourcesPath, "kernel", "ki-kernel.cjs"), ...base, ...extra];
+      cwd = process.cwd();
+    } else {
+      // 开发: 直接跑 core 源码 (tsx 加载)
+      const kernelPath = path.resolve(this.opts.appRoot, "../core/src/bin/ki-kernel.ts");
+      args = ["--import", "tsx", kernelPath, ...base, ...extra];
+      cwd = this.opts.appRoot;
+    }
+    const child = spawn(node, args, {
+      cwd,
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+      stdio: ["pipe", "pipe", "pipe"],
+      windowsHide: true,
+    });
     this.child = child;
     this.buf = "";
 
