@@ -183,6 +183,16 @@ export class RpcServer {
       }
       case "delete_session": {
         const { sessionFile } = msg as { sessionFile: string };
+        // 防脏状态: 删除的是当前会话时, 先切换到一个新会话 (否则后续写入 ENOENT 崩溃)
+        if (sessionFile === this.deps.getSession()?.sessionFile) {
+          const old = this.deps.getSession();
+          const session = this.deps.sessionManager.create();
+          this.deps.loop.setSession(session);
+          if (old !== null) this.deps.sessionManager.delete(old.sessionFile);
+          respond({ session: session.toInfo() });
+          this.deps.emit({ type: "session_info", sessionId: session.sessionId, title: session.title, sessionFile: session.sessionFile });
+          return;
+        }
         this.deps.sessionManager.delete(sessionFile);
         respond();
         return;

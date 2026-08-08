@@ -104,6 +104,40 @@ test("E2E: 空工作空间 new_session 不产生双会话 (自动清理启动时
   }
 });
 
+test("E2E: 删除当前会话自动切换到新会话, 后续对话正常 (防 ENOENT)", async () => {
+  const dir = makeTempDir();
+  try {
+    const kernel = spawnKernel(dir, path.join(dir, "sessions"));
+    await collectUntil(kernel, (m) => m.type === "hello");
+    send(kernel, { type: "hello_ack", version: "1.0" });
+    // 创建会话并产生内容
+    send(kernel, { id: "r1", type: "prompt", text: "看看目录" });
+    await collectUntil(kernel, (m) => m.type === "agent_done");
+    // 拿当前会话文件
+    send(kernel, { id: "r2", type: "list_sessions" });
+    const ls = await collectUntil(kernel, (m) => m.type === "response" && m.id === "r2");
+    const sessions = (ls.find((m) => m.id === "r2") as { data?: { sessions?: { sessionFile: string }[] } }).data!.sessions!;
+    const current = sessions[0]!.sessionFile;
+    // 删除当前会话
+    send(kernel, { id: "r3", type: "delete_session", sessionFile: current });
+    const del = await collectUntil(kernel, (m) => m.type === "response" && m.id === "r3");
+    const delResp = del.find((m) => m.id === "r3") as { ok?: boolean; data?: { session?: { sessionFile: string } } };
+    assert.equal(delResp.ok, true);
+    assert.ok(delResp.data?.session, "删除当前会话应返回新会话");
+    assert.notEqual(delResp.data!.session!.sessionFile, current);
+    // 旧文件已删
+    const fs = await import("node:fs");
+    assert.equal(fs.existsSync(current), false);
+    // 后续对话正常 (不 ENOENT)
+    send(kernel, { id: "r4", type: "prompt", text: "看看目录" });
+    await collectUntil(kernel, (m) => m.type === "agent_done");
+    kernel.stdin!.end();
+    await waitExit(kernel);
+  } finally {
+    cleanupTempDir(dir);
+  }
+});
+
 test("E2E: 子进程 RPC 全链路 + 懒创建会话 + resume 同一会话", async () => {
   const dir = makeTempDir();
   try {

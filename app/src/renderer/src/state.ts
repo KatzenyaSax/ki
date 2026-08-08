@@ -132,7 +132,8 @@ let localSeq = 0;
 export function reducer(state: UiState, action: Action): UiState {
   switch (action.type) {
     case "hello":
-      return { ...state, sessionFile: action.sessionFile };
+      // 新内核就绪: 防御性重置 busy/弹窗 (崩溃重启后不会卡死)
+      return { ...state, sessionFile: action.sessionFile, busy: false, pendingConfirm: null };
 
     case "hello-meta":
       return { ...state, contextWindow: action.contextWindow ?? state.contextWindow };
@@ -257,6 +258,10 @@ export function reducer(state: UiState, action: Action): UiState {
     }
 
     case "status":
+      // 内核重启/崩溃恢复: 重置运行态 (busy/弹窗), 防止界面卡死
+      if (action.status === "restarting" || action.status === "starting") {
+        return { ...state, kernelStatus: action.status, kernelDetail: action.detail, busy: false, pendingConfirm: null };
+      }
       return { ...state, kernelStatus: action.status, kernelDetail: action.detail };
 
     case "settings-loaded":
@@ -274,7 +279,20 @@ export function reducer(state: UiState, action: Action): UiState {
 
     case "workspace-switching":
       // 立即切 workspace + 清空旧会话视图; 等 hello 后 resume/new_session
-      return { ...state, workspace: action.path, pendingResume: action.resume ?? null, messages: [], cards: {}, thinkingMap: {}, sessionTitle: "", usage: null, streamingId: null, busy: false };
+      return {
+        ...state,
+        workspace: action.path,
+        pendingResume: action.resume ?? null,
+        messages: [],
+        cards: {},
+        thinkingMap: {},
+        pendingConfirm: null,
+        sessionTitle: "",
+        usage: null,
+        lastInput: 0,
+        streamingId: null,
+        busy: false,
+      };
 
     case "workspace-switched":
       return { ...state, pendingResume: null };
