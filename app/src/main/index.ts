@@ -1,0 +1,121 @@
+import { app, BrowserWindow, dialog, ipcMain } from "electron";
+import path from "node:path";
+import fs from "node:fs";
+import os from "node:os";
+import { KernelHost } from "./kernel-host.js";
+import type { KiSettings } from "../shared/bridge.js";
+
+/**
+ * Electron 主进程: 窗口 + 内核子进程托管 + IPC 桥。
+ * 渲染进程只通过 preload (window.ki) 与主进程通信 (contextIsolation)。
+ */
+
+const settingsFile = (): string => path.join(os.homedir(), ".ki", "settings.json");
+
+function loadSettings(): KiSettings {
+  try {
+    const raw = fs.readFileSync(settingsFile(), "utf8").replace(/^\uFEFF/, ""); // 剥 BOM
+    return JSON.parse(raw) as KiSettings;
+  } catch {
+    return {};
+  }
+}
+
+function saveSettings(s: KiSettings): void {
+  fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
+  fs.writeFileSync(settingsFile(), JSON.stringify(s, null, 2), "utf8");
+}
+
+let win: BrowserWindow | null = null;
+let workspace: string | null = loadSettings().workspace ?? null;
+console.log(`[ki-main] 启动: workspace=${workspace ?? "(无)"} appPath=${app.getAppPath()}`);
+const host = new KernelHost({
+  appRoot: app.getAppPath(),
+  onEvent: (msg) => win?.webContents.send("kernel:events", msg),
+  onStatus: (status, detail) => win?.webContents.send("kernel:status", status, detail),
+});
+
+function startKernel(): void {
+  const s = loadSettings();
+  host.start({ workspace: workspace ?? "", apiKey: s.apiKey, model: s.model });
+}
+
+function createWindow(): void {
+  win = new BrowserWindow({
+    width: 1200,
+    height: 800,
+    minWidth: 800,
+    minHeight: 600,
+    title: "ki",
+    backgroundColor: "#1a1a1e",
+    webPreferences: {
+      preload: path.join(import.meta.dirname, "../preload/index.mjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+  win.on("closed", () => {
+    win = null;
+  });
+
+  // electron-vite dev 注入渲染进程开发服务器地址
+  if (process.env["ELECTRON_RENDERER_URL"]) {
+    void win.loadURL(process.env["ELECTRON_RENDERER_URL"]);
+  } else {
+    void win.loadFile(path.join(import.meta.dirname, "../renderer/index.html"));
+  }
+}
+
+// ---- IPC ----
+
+ipcMain.handle("kernel:send", (_e, msg: unknown) => {
+  host.send(msg);
+});
+
+ipcMain.handle("settings:get", () => ({ ...loadSettings(), workspace }));
+
+ipcMain.handle("settings:set", (_e, s: Partial<KiSettings>) => {
+  const merged = { ...loadSettings(), ...s };
+  saveSettings(merged);
+  if (s.workspace !== undefined && s.workspace !== workspace) {
+    workspace = s.workspace;
+    startKernel();
+  } else if (s.apiKey !== undefined || s.model !== undefined) {
+    startKernel(); // 设置变更 → 重启内核
+  }
+});
+
+ipcMain.handle("workspace:pick", async () => {
+  if (!win) return null;
+  const result = await dialog.showOpenDialog(win, {
+    title: "选择工作目录",
+    properties: ["openDirectory"],
+    buttonLabel: "选择此文件夹",
+  });
+  if (result.canceled || result.filePaths.length === 0) return null;
+  workspace = result.filePaths[0]!;
+  saveSettings({ ...loadSettings(), workspace });
+  startKernel();
+  return workspace;
+});
+
+// ---- 生命周期 ----
+
+void app.whenReady().then(() => {
+  createWindow();
+  if (workspace) startKernel();
+
+  app.on("activate", () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on("window-all-closed", () => {
+  host.stop();
+  if (process.platform !== "darwin") app.quit();
+});
+
+app.on("before-quit", () => {
+  host.stop();
+});
