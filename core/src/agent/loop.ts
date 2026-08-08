@@ -1,0 +1,452 @@
+import type {
+  AgentEvent,
+  ConfirmDecision,
+  SessionInfo,
+  ToolName,
+  Usage,
+} from "@ki/shared";
+import type { Provider, ProviderEvent, ProviderMessage, StreamRequest } from "../provider/types.js";
+import { ProviderError } from "../provider/types.js";
+import type { Tool } from "../tools/index.js";
+import { summarizeToolCall } from "../tools/index.js";
+import { PermissionGate } from "../perm/gate.js";
+import type { Session } from "../session/session.js";
+import { estimateTokens, isAbortError, newId, sleep } from "../util/misc.js";
+
+/**
+ * Agent 循环 (docs/design/agent-loop.md):
+ * 消息组装 → 调 LLM → 顺序执行工具 (R2-1) → 结果回填 → 循环, 直到模型不再调用工具。
+ */
+
+export const MAX_TURNS = 100; // 安全网 (R2-4)
+const MAX_RETRIES = 3; // R2-2: API 失败指数退避重试
+const COMPACT_THRESHOLD = 0.85; // R3-1: 接近上限主动压缩
+const COMPACT_KEEP_RATIO = 0.3; // R3-2: 保留最近 30%
+
+export interface AgentLoopOptions {
+  workspace: string;
+  model: string; // 主模型 (R6-3: 默认 sonnet)
+  provider: Provider;
+  tools: Tool[];
+  gate: PermissionGate;
+  session: Session;
+  contextFilesContent: string; // AGENTS.md 拼接结果
+  emit: (event: AgentEvent) => void;
+  contextWindow?: number;
+  /** 测试用: 覆盖默认轮次上限 (默认 MAX_TURNS=100) */
+  maxTurns?: number;
+  /** 测试用: 重试初始延迟 (默认 1000ms) */
+  retryDelayMs?: number;
+}
+
+export class AgentLoop {
+  private abort = new AbortController();
+  private busy = false;
+  private usage: Usage = { inputTokens: 0, outputTokens: 0 };
+  private pendingConfirms = new Map<string, (d: ConfirmDecision) => void>();
+  private compactedThisTurn = false;
+  private omittedEarly = false; // 兜底截断后置位, 系统提示附加说明
+
+  constructor(private readonly opts: AgentLoopOptions) {}
+
+  get isBusy(): boolean {
+    return this.busy;
+  }
+
+  get session(): Session {
+    return this.opts.session;
+  }
+
+  setSession(session: Session): void {
+    this.opts.session = session;
+    this.usage = { inputTokens: 0, outputTokens: 0 };
+    this.compactedThisTurn = false;
+    this.omittedEarly = false;
+  }
+
+  /** R2-3: 用户中断 — 中止 LLM 请求, 杀 bash 子进程; 挂起的确认等同拒绝 (R4-1) */
+  interrupt(): void {
+    this.abort.abort();
+    for (const resolve of this.pendingConfirms.values()) resolve("reject");
+    this.pendingConfirms.clear();
+  }
+
+  /** R4-1: 确认应答 (由 RPC 层调用) */
+  resolveConfirm(confirmId: string, decision: ConfirmDecision): void {
+    this.pendingConfirms.get(confirmId)?.(decision);
+    this.pendingConfirms.delete(confirmId);
+  }
+
+  /** R4-2: 会话级放行开关 (前端常驻状态条) */
+  setAutoApprove(on: boolean): void {
+    this.opts.gate.autoApprove = on;
+    this.emit({ type: "auto_approve", on });
+  }
+
+  async runTurn(userText: string): Promise<void> {
+    if (this.busy) throw new Error("agent busy");
+    this.busy = true;
+    this.abort = new AbortController();
+    const turnId = newId();
+    const userMessageId = newId();
+
+    this.emit({ type: "agent_start", turnId, userMessageId });
+    this.session.appendUser(userText, userMessageId);
+    if (this.session.title === "新会话") {
+      this.session.setTitle(userText.replace(/\s+/g, " ").slice(0, 40));
+    }
+    this.#emitSessionInfo();
+
+    try {
+      await this.#loop(turnId);
+    } catch (err) {
+      if (isAbortError(err)) {
+        // 中断的流式场景已在 #loop 内处理; 此处兜底
+        this.emit({ type: "interrupted", turnId });
+      } else if (err instanceof ProviderError) {
+        this.emit({
+          type: "error",
+          code: err.code,
+          message: err.message,
+          retryable: err.retryable,
+          turnId,
+        });
+      } else {
+        this.emit({
+          type: "error",
+          code: "internal",
+          message: err instanceof Error ? err.message : String(err),
+          retryable: false,
+          turnId,
+        });
+      }
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  // ============ 内部 ============
+
+  async #loop(turnId: string): Promise<void> {
+    const maxTurns = this.opts.maxTurns ?? MAX_TURNS;
+    for (let turns = 0; turns < maxTurns; turns++) {
+      this.#maybeCompact();
+      const request = this.#buildRequest();
+      const assistantMessageId = newId();
+      const toolUses: { id: string; name: string; input: unknown }[] = [];
+      let partialText = "";
+
+      const stream = this.#streamWithRetry(request);
+      try {
+        for await (const ev of stream) {
+          if (ev.type === "text") {
+            partialText += ev.delta;
+            this.emit({ type: "message_delta", turnId, messageId: assistantMessageId, delta: ev.delta });
+          } else if (ev.type === "tool_use") {
+            toolUses.push(ev);
+          } else if (ev.type === "usage") {
+            this.usage = {
+              inputTokens: this.usage.inputTokens + ev.usage.inputTokens,
+              outputTokens: this.usage.outputTokens + ev.usage.outputTokens,
+              cacheRead: (this.usage.cacheRead ?? 0) + (ev.usage.cacheRead ?? 0),
+              cacheWrite: (this.usage.cacheWrite ?? 0) + (ev.usage.cacheWrite ?? 0),
+            };
+          }
+        }
+      } catch (err) {
+        if (isAbortError(err)) {
+          // R2-3: 中断 — 已生成部分保留并标记"已中断"
+          if (partialText.trim()) {
+            this.session.appendAssistant(assistantMessageId, partialText, [], true);
+          }
+          this.emit({ type: "interrupted", turnId, partialMessage: partialText || undefined });
+          return;
+        }
+        throw err;
+      }
+
+      // 流式结束: 文本完成 (无论本轮是否有工具调用)
+      this.emit({ type: "message_complete", turnId, messageId: assistantMessageId });
+
+      if (toolUses.length === 0) {
+        // 主终止条件: 模型不再调用工具
+        if (partialText.trim()) {
+          this.session.appendAssistant(assistantMessageId, partialText, []);
+        }
+        this.emit({ type: "agent_done", turnId, usage: this.usage });
+        return;
+      }
+
+      // 顺序执行工具 (R2-1)
+      this.session.appendAssistant(
+        assistantMessageId,
+        partialText,
+        toolUses.map((tu) => ({
+          id: tu.id,
+          tool: tu.name as ToolName,
+          params: tu.input,
+          summary: summarizeToolCall(tu.name as ToolName, tu.input),
+        })),
+      );
+      for (const tu of toolUses) {
+        await this.#executeTool(turnId, tu);
+      }
+    }
+    this.emit({
+      type: "error",
+      code: "api",
+      message: `超过最大轮次上限 (${maxTurns}), 已停止`,
+      retryable: false,
+      turnId,
+    });
+  }
+
+  async #executeTool(
+    turnId: string,
+    tu: { id: string; name: string; input: unknown },
+  ): Promise<void> {
+    const tool = this.opts.tools.find((t) => t.name === tu.name);
+    const summary = summarizeToolCall(tu.name as ToolName, tu.input);
+
+    if (!tool) {
+      this.emit({
+        type: "tool_call",
+        turnId,
+        toolCallId: tu.id,
+        tool: tu.name as ToolName,
+        params: tu.input,
+        summary,
+      });
+      this.emit({ type: "tool_status", turnId, toolCallId: tu.id, status: "failed", error: "未知工具" });
+      this.session.appendToolResult(tu.id, `未知工具: ${tu.name}`, { isError: true });
+      return;
+    }
+
+    this.emit({ type: "tool_call", turnId, toolCallId: tu.id, tool: tool.name, params: tu.input, summary });
+
+    const decision = await this.opts.gate.check(
+      tool.isReadOnly,
+      {
+        toolCallId: tu.id,
+        tool: tool.name,
+        summary,
+        params: tu.input,
+      },
+      (req) => this.#confirm(req, turnId),
+    );
+    if (decision === "reject") {
+      // R4-1: 拒绝不当作错误 (不触发重试)
+      this.emit({ type: "tool_status", turnId, toolCallId: tu.id, status: "rejected" });
+      this.session.appendToolResult(tu.id, "用户拒绝了该操作", { rejected: true });
+      return;
+    }
+
+    this.emit({ type: "tool_status", turnId, toolCallId: tu.id, status: "running" });
+    try {
+      const result = await tool.execute(tu.input, {
+        cwd: this.opts.workspace,
+        signal: this.abort.signal,
+      });
+      this.emit({
+        type: "tool_status",
+        turnId,
+        toolCallId: tu.id,
+        status: result.isError ? "failed" : "done",
+      });
+      this.emit({
+        type: "tool_result",
+        turnId,
+        toolCallId: tu.id,
+        content: result.content,
+        truncated: result.truncated,
+      });
+      this.session.appendToolResult(tu.id, result.content, {
+        truncated: result.truncated,
+        isError: result.isError,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      this.emit({ type: "tool_status", turnId, toolCallId: tu.id, status: "failed", error: message });
+      this.emit({ type: "tool_result", turnId, toolCallId: tu.id, content: message });
+      this.session.appendToolResult(tu.id, message, { isError: true });
+    }
+  }
+
+  // ---- 确认 (R4-1): 发事件 + 注册挂起应答; allow_session 时通知前端状态条 (R4-2) ----
+
+  #confirm(
+    req: { confirmId: string; toolCallId: string; tool: ToolName; summary: string; params: unknown },
+    turnId: string,
+  ): Promise<ConfirmDecision> {
+    this.emit({
+      type: "tool_status",
+      turnId,
+      toolCallId: req.toolCallId,
+      status: "waiting_confirm",
+    });
+    this.emit({ type: "confirm_request", ...req });
+    return new Promise<ConfirmDecision>((resolve) => {
+      this.pendingConfirms.set(req.confirmId, (d) => {
+        if (d === "allow_session") this.emit({ type: "auto_approve", on: true });
+        resolve(d);
+      });
+    });
+  }
+
+  #buildRequest(): StreamRequest {
+    return {
+      system: this.#buildSystemPrompt(),
+      messages: this.#toProviderMessages(),
+      tools: this.opts.tools.map((t) => ({
+        name: t.name,
+        description: t.description,
+        inputSchema: t.inputSchema,
+      })),
+      model: this.opts.model,
+      signal: this.abort.signal,
+    };
+  }
+
+  /** 会话语义视图 → Provider 消息 (assistant 的 tool_use 后紧跟 tool_result 的 user 消息) */
+  #toProviderMessages(): ProviderMessage[] {
+    const out: ProviderMessage[] = [];
+    for (const msg of this.session.getMessages()) {
+      if (msg.role === "user") {
+        out.push({ role: "user", content: [{ type: "text", text: msg.text }] });
+        continue;
+      }
+      const content: ProviderMessage["content"] = [];
+      if (msg.text.trim()) content.push({ type: "text", text: msg.text });
+      for (const tc of msg.toolCalls) {
+        content.push({ type: "tool_use", id: tc.id, name: tc.tool, input: tc.params });
+      }
+      out.push({ role: "assistant", content });
+      // 该 assistant 消息的所有 tool_result 合并为紧随其后的单条 user 消息 (API 硬性要求)
+      const results = msg.toolCalls.filter((tc) => tc.result);
+      if (results.length > 0) {
+        out.push({
+          role: "user",
+          content: results.map((tc) => ({
+            type: "tool_result",
+            tool_use_id: tc.id,
+            content: tc.result!.content,
+            is_error: tc.result!.isError,
+          })),
+        });
+      }
+    }
+    return out;
+  }
+
+  #buildSystemPrompt(): string {
+    const toolLines = this.opts.tools
+      .map((t) => `- ${t.name}: ${t.description}${t.isReadOnly ? " (只读, 自动执行)" : " (需要用户确认)"}`)
+      .join("\n");
+    const omitted = this.omittedEarly
+      ? "\n\n注意: 早期对话内容因过长已被省略 (兜底截断), 如需要可让用户提供相关信息。"
+      : "";
+    return [
+      "你是 ki, 一个运行在桌面应用里的编程助手。用户可能是非技术用户, 请用通俗语言解释你的操作。",
+      `工作目录: ${this.opts.workspace}`,
+      "",
+      "工具:",
+      toolLines,
+      "",
+      "规则:",
+      "- 用工具完成任务, 不要凭空猜测文件内容; 不确定时先 read/grep/ls。",
+      "- 只读工具 (read/grep/find/ls) 会自动执行; 写操作 (write/edit/bash) 会弹窗询问用户。",
+      "- 如果用户拒绝了某个操作, 不要重试同一操作; 换一种方式, 或向用户解释为什么需要它。",
+      "- 回答语言跟随用户; 完成任务后用简洁总结收尾。",
+      "- 只操作工作目录内的文件。",
+      omitted,
+    ].join("\n");
+  }
+
+  #emitSessionInfo(): void {
+    const info: SessionInfo = this.session.toInfo();
+    this.emit({
+      type: "session_info",
+      sessionId: info.id,
+      title: info.title,
+      sessionFile: info.sessionFile,
+    });
+  }
+
+  private emit(event: AgentEvent): void {
+    this.opts.emit(event);
+  }
+
+  // ---- 重试 (R2-2): 指数退避, 最多 3 次; 已产生输出的错误不重试 (避免重复文本) ----
+
+  async *#streamWithRetry(req: StreamRequest): AsyncGenerator<ProviderEvent> {
+    let attempt = 0;
+    let delay = this.opts.retryDelayMs ?? 1000;
+    for (;;) {
+      let yielded = false;
+      try {
+        for await (const ev of this.opts.provider.stream(req)) {
+          yielded = true;
+          yield ev;
+        }
+        return;
+      } catch (err) {
+        if (err instanceof ProviderError && err.retryable && !yielded && attempt < MAX_RETRIES - 1) {
+          attempt++;
+          await sleep(delay);
+          delay *= 2;
+          continue;
+        }
+        throw err;
+      }
+    }
+  }
+
+  // ---- compaction (R3): 85% 主动触发; v1 实现兜底截断路径 (R3-4), 摘要路径预留 ----
+
+  #maybeCompact(): void {
+    if (this.compactedThisTurn) return;
+    const window = this.opts.contextWindow ?? 200_000;
+    const est = this.#estimateTokens();
+    if (est < window * COMPACT_THRESHOLD) return;
+
+    this.compactedThisTurn = true;
+    this.emit({ type: "compaction", state: "started" });
+
+    const messages = this.session.getMessages();
+    let keep: typeof messages = [];
+    for (let i = messages.length - 1; i >= 0; i--) {
+      keep = [messages[i]!, ...keep];
+      if (this.#estimateMessages(keep) >= window * COMPACT_KEEP_RATIO) break;
+    }
+    const foldedTurns =
+      messages.filter((m) => m.role === "user").length - keep.filter((m) => m.role === "user").length;
+
+    this.omittedEarly = true;
+    this.emit({
+      type: "compaction",
+      state: "completed",
+      foldedTurns,
+      summary: "早期内容已省略 (兜底截断)",
+    });
+    // TODO(R3-3): 摘要路径 — 用 summarizerModel (haiku) 生成结构化摘要替换截断;
+    // 需要 Session 支持"截断历史视图" (JSONL 全量保留不变, 仅影响 LLM 组装)。
+  }
+
+  #estimateTokens(): number {
+    return this.#estimateMessages(this.session.getMessages());
+  }
+
+  #estimateMessages(
+    messages: { role: string; text: string; toolCalls?: { params: unknown; result?: { content: string } }[] }[],
+  ): number {
+    let tokens = 0;
+    for (const m of messages) {
+      tokens += estimateTokens(m.text);
+      for (const tc of m.toolCalls ?? []) {
+        tokens += estimateTokens(JSON.stringify(tc.params));
+        if (tc.result) tokens += estimateTokens(tc.result.content);
+      }
+    }
+    return tokens + this.usage.inputTokens + this.usage.outputTokens;
+  }
+}

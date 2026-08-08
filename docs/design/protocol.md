@@ -1,0 +1,89 @@
+# 协议 Schema — AgentEvent 与 RPC 消息 (草案 v0.1)
+
+> 对应架构: ARCHITECTURE.md (RPC 一等公民, ADR-0001)。分帧: JSONL, LF 唯一分隔符 (R5-1)。
+> 后续增补: `auto_approve` 事件 (R4-2 状态条) 与 `set_auto_approve` 请求, 已入 v0.1 类型。
+> 线格式: 每行一个 JSON 对象, `type` 为判别字段, 扁平结构 (与 pi RPC 同构)。
+
+## 握手
+
+```jsonc
+// 内核启动, 首条消息 (仅一次)
+{ "type": "hello", "version": "1.0", "cwd": "/path", "sessionFile": "/path/s.jsonl" }
+
+// 前端回复
+{ "type": "hello_ack", "version": "1.0" }
+// 版本不匹配: 只警告不阻塞 (R5-3)
+```
+
+## AgentEvent (内核→前端, 单向推送)
+
+```typescript
+type ToolName = "read" | "write" | "edit" | "bash" | "grep" | "find" | "ls"
+
+type AgentEvent =
+  // 一轮开始
+  | { type: "agent_start"; turnId: string; userMessageId: string }
+  // 流式文本增量 (token 级, 前端拼接渲染; R5-2: 协议层不节流)
+  | { type: "message_delta"; turnId: string; messageId: string; delta: string }
+  | { type: "message_complete"; turnId: string; messageId: string }
+
+  // 工具调用: 卡片单一事实源 (R6-2)
+  | { type: "tool_call"; turnId: string; toolCallId: string;
+      tool: ToolName; params: unknown; summary: string }      // summary = 大白话动作, 卡片标题
+  | { type: "tool_status"; turnId: string; toolCallId: string;
+      status: "queued" | "waiting_confirm" | "running" | "done" | "failed" | "rejected";
+      error?: string }
+  | { type: "tool_result"; turnId: string; toolCallId: string;
+      content: string; truncated?: boolean }                  // R5-2: 100k 截断
+
+  // 确认弹窗 (R4-1: 无限挂起, 挂起中可 interrupt)
+  // R7-1: 复用 toolCallId 与卡片关联, 弹窗是卡片的投影 (单一事实源), 不重复发送工具信息
+  | { type: "confirm_request"; confirmId: string; toolCallId: string;
+      tool: ToolName; summary: string; params: unknown }
+
+  // 轮结束与中断
+  | { type: "agent_done"; turnId: string; usage: Usage }
+  | { type: "interrupted"; turnId: string; partialMessage?: string }  // R2-3: 半截回复保留并标记
+
+  // 错误: 均为最终错误 (重试已在内核耗尽, R2-2); UI 提供"重试"= 重发 prompt
+  | { type: "error"; code: ErrorCode; message: string; retryable: boolean; turnId?: string }
+
+  // compaction (R3: 预告→开始→完成)
+  | { type: "compaction"; state: "started" | "completed"; foldedTurns?: number; summary?: string }
+
+  // 会话信息变化 (标题/文件)
+  | { type: "session_info"; sessionId: string; title: string; sessionFile: string }
+
+type Usage = { inputTokens: number; outputTokens: number; cacheRead?: number; cacheWrite?: number }
+type ErrorCode = "auth" | "rate_limit" | "network" | "api" | "tool" | "internal"
+```
+
+## Request (前端→内核)
+
+```typescript
+type Request =
+  | { id: string; type: "prompt"; text: string }
+  | { id: string; type: "confirm_answer"; confirmId: string;
+      decision: "allow" | "reject" | "allow_session" }        // R4-1/R4-2
+  | { id: string; type: "interrupt" }                          // R2-3: 杀 bash 子进程等
+  | { id: string; type: "set_auto_approve"; on: boolean }       // R4-2: 状态条开关
+  | { id: string; type: "new_session" }
+  | { id: string; type: "resume"; sessionFile?: string }       // 缺省 = 最近会话 (R5-3)
+  | { id: string; type: "list_sessions" }
+  | { id: string; type: "delete_session"; sessionFile: string }
+```
+
+## Response (内核→前端, 与 Request.id 关联)
+
+```typescript
+type Response =
+  | { id: string; type: "response"; ok: true; data?: unknown }
+  | { id: string; type: "response"; ok: false;
+      error: { code: ErrorCode; message: string } }
+```
+
+## 顺序与同步语义
+
+- **顺序**: 内核单进程顺序推送, 事件天然有序, 无需序号 (R5-3: 每事件落盘)。
+- **resume**: 响应 `data` 携带完整会话消息列表, 前端**清空重绘** (简单可靠, 不做增量同步)。
+- **崩溃半途轮**: 丢弃 (R7-2) —— resume 只恢复已落盘的完整事件, 未完成 turn 不呈现, 用户自行重发; 不做自动恢复重试 (避免重复执行工具副作用)。

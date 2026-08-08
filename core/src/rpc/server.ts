@@ -1,0 +1,157 @@
+import readline from "node:readline"; // 仅用于 Ctrl+C 处理; 分帧用自实现 LineReader
+import type { AgentEvent, Request, Response, SessionInfo } from "@ki/shared";
+import { PROTOCOL_VERSION } from "@ki/shared";
+import type { AgentLoop } from "../agent/loop.js";
+import type { SessionManager } from "../session/session.js";
+import type { Session } from "../session/session.js";
+
+/**
+ * RPC Server (docs/design/protocol.md, ADR-0001):
+ * stdio 上的 JSONL — 内核→前端推事件, 前端→内核发请求。
+ * 分帧: 仅按 LF 切分 (pi 文档明确: 不要用 readline 的通用行分割, 它会把 JSON 内的 Unicode 分隔符也切开)。
+ */
+
+class LineReader {
+  private buffer = "";
+
+  constructor(
+    stream: NodeJS.ReadableStream,
+    private readonly onLine: (line: string) => void,
+  ) {
+    stream.on("data", (chunk: Buffer) => {
+      this.buffer += chunk.toString("utf8");
+      let idx: number;
+      while ((idx = this.buffer.indexOf("\n")) >= 0) {
+        const line = this.buffer.slice(0, idx);
+        this.buffer = this.buffer.slice(idx + 1);
+        if (line.length > 0) this.onLine(line);
+      }
+    });
+  }
+}
+
+export interface RpcServerDeps {
+  workspace: string;
+  loop: AgentLoop;
+  sessionManager: SessionManager;
+  /** 当前会话 (loop 内部持有同一实例, 通过 loop.setSession 切换) */
+  getSession: () => Session;
+  emit: (event: AgentEvent) => void;
+}
+
+export class RpcServer {
+  private pendingPrompts: string[] = [];
+
+  constructor(private readonly deps: RpcServerDeps) {}
+
+  start(): void {
+    this.send({
+      type: "hello",
+      version: PROTOCOL_VERSION,
+      cwd: this.deps.workspace,
+      sessionFile: this.deps.getSession().sessionFile,
+      capabilities: ["confirm", "compaction", "auto_approve"],
+    });
+    new LineReader(process.stdin, (line) => {
+      let msg: unknown;
+      try {
+        msg = JSON.parse(line);
+      } catch {
+        return; // 忽略损坏行
+      }
+      this.handle(msg).catch(() => {
+        /* 请求处理失败不崩溃 */
+      });
+    });
+  }
+
+  private send(msg: AgentEvent | Response | { type: "hello"; version: string; cwd: string; sessionFile: string; capabilities?: string[] }): void {
+    process.stdout.write(JSON.stringify(msg) + "\n");
+  }
+
+  private async handle(msg: unknown): Promise<void> {
+    if (typeof msg !== "object" || msg === null || typeof (msg as { type?: unknown }).type !== "string") {
+      return;
+    }
+    const { id, type } = msg as { id?: string; type: string };
+
+    const respond = (data?: unknown) => {
+      if (id) this.send({ id, type: "response", ok: true, data });
+    };
+    const fail = (code: Response extends never ? never : "auth" | "rate_limit" | "network" | "api" | "tool" | "internal", message: string) => {
+      if (id) this.send({ id, type: "response", ok: false, error: { code, message } });
+    };
+
+    switch (type) {
+      case "prompt": {
+        const { text } = msg as { text: string };
+        if (!text.trim()) {
+          fail("api", "空消息");
+          return;
+        }
+        if (this.deps.loop.isBusy) {
+          // pi 语义: 排队 (steering), 当前轮结束后执行
+          this.pendingPrompts.push(text);
+          respond({ queued: true });
+          return;
+        }
+        respond({ queued: false });
+        await this.deps.loop.runTurn(text);
+        this.#drainQueue();
+        return;
+      }
+      case "confirm_answer": {
+        const { confirmId, decision } = msg as { confirmId: string; decision: "allow" | "reject" | "allow_session" };
+        this.deps.loop.resolveConfirm(confirmId, decision);
+        respond();
+        return;
+      }
+      case "interrupt": {
+        this.deps.loop.interrupt();
+        respond();
+        return;
+      }
+      case "set_auto_approve": {
+        const { on } = msg as { on: boolean };
+        this.deps.loop.setAutoApprove(on);
+        respond();
+        return;
+      }
+      case "new_session": {
+        const session = this.deps.sessionManager.create();
+        this.deps.loop.setSession(session);
+        respond({ session: session.toInfo() });
+        this.deps.emit({ type: "session_info", sessionId: session.sessionId, title: session.title, sessionFile: session.sessionFile });
+        return;
+      }
+      case "resume": {
+        const { sessionFile } = msg as { sessionFile?: string };
+        const session = this.deps.sessionManager.open(sessionFile);
+        this.deps.loop.setSession(session);
+        const info: SessionInfo = session.toInfo();
+        respond({ session: info });
+        this.deps.emit({ type: "session_info", sessionId: info.id, title: info.title, sessionFile: info.sessionFile });
+        return;
+      }
+      case "list_sessions": {
+        respond({ sessions: this.deps.sessionManager.list() });
+        return;
+      }
+      case "delete_session": {
+        const { sessionFile } = msg as { sessionFile: string };
+        this.deps.sessionManager.delete(sessionFile);
+        respond();
+        return;
+      }
+      default:
+        fail("api", `未知请求类型: ${type}`);
+    }
+  }
+
+  #drainQueue(): void {
+    const next = this.pendingPrompts.shift();
+    if (next !== undefined) {
+      this.deps.loop.runTurn(next).then(() => this.#drainQueue());
+    }
+  }
+}

@@ -1,0 +1,123 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawn, type ChildProcess } from "node:child_process";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { makeTempDir, cleanupTempDir } from "../src/test-utils.js";
+
+/**
+ * E2E: 以子进程方式启动 ki-kernel (KI_PROVIDER=fake), 走真实 JSONL RPC 全链路。
+ * 验证: 握手 → prompt → 事件流 → agent_done; 二次启动恢复同一会话 (R5-3)。
+ */
+
+const KERNEL = path.join(path.dirname(fileURLToPath(import.meta.url)), "../src/bin/ki-kernel.ts");
+
+interface WireMessage {
+  type: string;
+  [key: string]: unknown;
+}
+
+function spawnKernel(workspace: string): ChildProcess {
+  return spawn(
+    process.execPath,
+    ["--import", "tsx", KERNEL, "--mode", "rpc", "--workspace", workspace],
+    {
+      env: { ...process.env, KI_PROVIDER: "fake", ANTHROPIC_API_KEY: "test-key" },
+      stdio: ["pipe", "pipe", "pipe"],
+    },
+  );
+}
+
+function collectUntil(
+  kernel: ChildProcess,
+  predicate: (m: WireMessage) => boolean,
+  timeoutMs = 15_000,
+): Promise<WireMessage[]> {
+  const lines: WireMessage[] = [];
+  let buf = "";
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error(`E2E 超时, 已收到: ${JSON.stringify(lines.slice(-5))}`)),
+      timeoutMs,
+    );
+    kernel.stdout!.on("data", (chunk: Buffer) => {
+      buf += chunk.toString("utf8");
+      let idx: number;
+      while ((idx = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, idx);
+        buf = buf.slice(idx + 1);
+        if (!line.trim()) continue;
+        try {
+          const msg = JSON.parse(line) as WireMessage;
+          lines.push(msg);
+          if (predicate(msg)) {
+            clearTimeout(timer);
+            resolve(lines);
+          }
+        } catch {
+          // 忽略损坏行
+        }
+      }
+    });
+    kernel.on("exit", (code) => {
+      clearTimeout(timer);
+      reject(new Error(`内核提前退出: code=${code}`));
+    });
+    kernel.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+  });
+}
+
+const waitExit = (kernel: ChildProcess): Promise<number | null> =>
+  new Promise((resolve) => kernel.on("exit", resolve));
+
+const send = (kernel: ChildProcess, msg: unknown): void => {
+  kernel.stdin!.write(JSON.stringify(msg) + "\n");
+};
+
+test("E2E: 子进程 RPC 全链路 + resume 同一会话", async () => {
+  const dir = makeTempDir();
+  try {
+    // ---- 第一次启动 ----
+    const kernel = spawnKernel(dir);
+    const hello = await collectUntil(kernel, (m) => m.type === "hello");
+    assert.equal(hello[0]!.version, "1.0");
+    const sessionFile = hello[0]!.sessionFile as string;
+    assert.ok(sessionFile.endsWith(".jsonl"));
+
+    send(kernel, { type: "hello_ack", version: "1.0" });
+    send(kernel, { id: "r1", type: "prompt", text: "看看目录" });
+
+    const untilDone = await collectUntil(kernel, (m) => m.type === "agent_done");
+    const types = untilDone.map((m) => m.type);
+    for (const expected of [
+      "response", // prompt 被接受
+      "agent_start",
+      "message_delta",
+      "tool_call", // fake 场景: ls
+      "tool_status",
+      "tool_result",
+      "message_complete",
+      "agent_done",
+    ]) {
+      assert.ok(types.includes(expected), `缺少事件: ${expected}`);
+    }
+    assert.equal(untilDone.filter((m) => m.type === "error").length, 0);
+    const resp = untilDone.find((m) => m.id === "r1");
+    assert.ok(resp && resp.ok === true);
+
+    kernel.stdin!.end();
+    await waitExit(kernel);
+
+    // ---- 第二次启动: 应恢复同一会话文件 (R5-3) ----
+    const kernel2 = spawnKernel(dir);
+    const hello2 = await collectUntil(kernel2, (m) => m.type === "hello");
+    assert.equal(hello2[0]!.sessionFile, sessionFile);
+    kernel2.stdin!.end();
+    await waitExit(kernel2);
+  } finally {
+    cleanupTempDir(dir);
+  }
+});

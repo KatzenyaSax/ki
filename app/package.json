@@ -1,0 +1,8 @@
+{
+  "name": "@ki/app",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Electron 桌面客户端 (React) — 下一阶段开发",
+  "scripts": {}
+}

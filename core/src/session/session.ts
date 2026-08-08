@@ -1,0 +1,255 @@
+import fs from "node:fs";
+import path from "node:path";
+import os from "node:os";
+import crypto from "node:crypto";
+import type { SessionInfo, SessionMessage, SessionToolCall, ToolName } from "@ki/shared";
+import { newId } from "../util/misc.js";
+
+/**
+ * 会话 (Session): 消息历史 JSONL 持久化, 每事件落盘 (R5-3)。
+ * 条目带 id/parentId, 为 v2 的树/分支预留 (DECIDED #1: C 级架构)。
+ */
+
+export type SessionEntry =
+  | { id: string; parentId?: string; ts: number; kind: "meta"; title: string }
+  | { id: string; parentId?: string; ts: number; kind: "user"; text: string }
+  | {
+      id: string;
+      parentId?: string;
+      ts: number;
+      kind: "assistant";
+      text: string;
+      interrupted?: boolean;
+      toolUses: { id: string; tool: ToolName; params: unknown; summary: string }[];
+    }
+  | {
+      id: string;
+      parentId?: string;
+      ts: number;
+      kind: "tool_result";
+      toolUseId: string;
+      content: string;
+      truncated?: boolean;
+      isError?: boolean;
+      rejected?: boolean;
+    };
+
+export class Session {
+  readonly sessionId: string;
+  readonly sessionFile: string;
+  title = "新会话";
+
+  /** 语义视图 (供 LLM 组装与 resume), 随 append 增量维护 */
+  private messages: SessionMessage[] = [];
+  private entries: SessionEntry[] = [];
+
+  private constructor(sessionFile: string, entries: SessionEntry[]) {
+    this.sessionId = path.basename(sessionFile, ".jsonl");
+    this.sessionFile = sessionFile;
+    this.entries = entries;
+    for (const e of entries) this.#apply(e);
+    // 标题取最后一条 meta (setTitle 会追加新 meta, 后者生效)
+    const lastMeta = entries.filter((e) => e.kind === "meta").at(-1);
+    if (lastMeta?.kind === "meta") this.title = lastMeta.title;
+  }
+
+  static create(file: string): Session {
+    const meta: SessionEntry = { id: newId(), ts: Date.now(), kind: "meta", title: "新会话" };
+    const s = new Session(file, [meta]);
+    s.#flush(meta);
+    return s;
+  }
+
+  static open(file: string): Session {
+    const entries: SessionEntry[] = [];
+    if (fs.existsSync(file)) {
+      for (const line of fs.readFileSync(file, "utf8").split("\n")) {
+        if (!line.trim()) continue;
+        try {
+          entries.push(JSON.parse(line));
+        } catch {
+          // 跳过损坏行
+        }
+      }
+    }
+    return new Session(file, entries);
+  }
+
+  // ---- 写入 ----
+
+  appendUser(text: string, id = newId()): SessionMessage {
+    const entry: SessionEntry = { id, ts: Date.now(), kind: "user", text };
+    this.#append(entry);
+    return this.messages.at(-1)!;
+  }
+
+  appendAssistant(
+    id: string,
+    text: string,
+    toolUses: { id: string; tool: ToolName; params: unknown; summary: string }[],
+    interrupted = false,
+  ): void {
+    const entry: SessionEntry = { id, ts: Date.now(), kind: "assistant", text, interrupted, toolUses };
+    this.#append(entry);
+  }
+
+  appendToolResult(
+    toolUseId: string,
+    content: string,
+    opts: { truncated?: boolean; isError?: boolean; rejected?: boolean } = {},
+  ): void {
+    const entry: SessionEntry = {
+      id: newId(),
+      ts: Date.now(),
+      kind: "tool_result",
+      toolUseId,
+      content,
+      ...opts,
+    };
+    this.#append(entry);
+  }
+
+  setTitle(title: string): void {
+    this.title = title;
+    const entry: SessionEntry = { id: newId(), ts: Date.now(), kind: "meta", title };
+    this.#flush(entry);
+    this.entries.push(entry);
+  }
+
+  // ---- 读取 ----
+
+  getMessages(): SessionMessage[] {
+    return this.messages;
+  }
+
+  toInfo(): SessionInfo {
+    return {
+      id: this.sessionId,
+      title: this.title,
+      sessionFile: this.sessionFile,
+      messages: this.messages,
+    };
+  }
+
+  // ---- 内部 ----
+
+  #append(entry: SessionEntry): void {
+    this.entries.push(entry);
+    this.#apply(entry);
+    this.#flush(entry);
+  }
+
+  /** 每事件落盘 (R5-3: 崩溃恢复的前提) */
+  #flush(entry: SessionEntry): void {
+    fs.appendFileSync(this.sessionFile, JSON.stringify(entry) + "\n", "utf8");
+  }
+
+  /** 把 JSONL 条目应用为语义视图 (幂等, 重放安全) */
+  #apply(entry: SessionEntry): void {
+    switch (entry.kind) {
+      case "user": {
+        this.messages.push({ id: entry.id, role: "user", text: entry.text, ts: entry.ts });
+        break;
+      }
+      case "assistant": {
+        this.messages.push({
+          id: entry.id,
+          role: "assistant",
+          text: entry.text,
+          ts: entry.ts,
+          interrupted: entry.interrupted,
+          toolCalls: entry.toolUses.map(
+            (tu): SessionToolCall => ({
+              id: tu.id,
+              tool: tu.tool,
+              params: tu.params,
+              summary: tu.summary,
+              status: "queued",
+            }),
+          ),
+        });
+        break;
+      }
+      case "tool_result": {
+        const msg = this.messages.at(-1);
+        if (msg?.role !== "assistant") return;
+        const tc = msg.toolCalls.find((t) => t.id === entry.toolUseId);
+        if (!tc) return;
+        tc.status = entry.rejected ? "rejected" : entry.isError ? "failed" : "done";
+        tc.result = { content: entry.content, truncated: entry.truncated, isError: entry.isError };
+        break;
+      }
+    }
+  }
+}
+
+// ============ SessionManager ============
+
+export interface SessionSummary {
+  sessionFile: string;
+  title: string;
+  updated: number;
+}
+
+export class SessionManager {
+  constructor(private readonly dir: string) {}
+
+  /** 会话目录: ~/.ki/sessions/<workspace-hash> (不污染用户项目) */
+  static forWorkspace(workspace: string): SessionManager {
+    const hash = crypto.createHash("sha1").update(path.resolve(workspace)).digest("hex").slice(0, 8);
+    return new SessionManager(path.join(os.homedir(), ".ki", "sessions", hash));
+  }
+
+  /** 最近会话索引: mtime 精度不足以区分同毫秒创建, 用索引文件保证确定性 */
+  private get latestFile(): string {
+    return path.join(this.dir, ".latest");
+  }
+
+  list(): SessionSummary[] {
+    if (!fs.existsSync(this.dir)) return [];
+    return fs
+      .readdirSync(this.dir)
+      .filter((f) => f.endsWith(".jsonl"))
+      .map((f) => {
+        const file = path.join(this.dir, f);
+        let title = "新会话";
+        const first = fs.readFileSync(file, "utf8").split("\n")[0];
+        if (first) {
+          try {
+            const meta = JSON.parse(first);
+            if (meta.kind === "meta") title = meta.title;
+          } catch {
+            // ignore
+          }
+        }
+        return { sessionFile: file, title, updated: fs.statSync(file).mtimeMs };
+      })
+      .sort((a, b) => b.updated - a.updated);
+  }
+
+  create(): Session {
+    fs.mkdirSync(this.dir, { recursive: true });
+    const s = Session.create(path.join(this.dir, `${newId()}.jsonl`));
+    fs.writeFileSync(this.latestFile, s.sessionFile, "utf8");
+    return s;
+  }
+
+  open(file?: string): Session {
+    if (file) return Session.open(file);
+    // 优先 .latest 索引 (R5-3: 崩溃后恢复最近会话)
+    if (fs.existsSync(this.latestFile)) {
+      const latest = fs.readFileSync(this.latestFile, "utf8").trim();
+      if (latest && fs.existsSync(latest)) return Session.open(latest);
+    }
+    const top = this.list()[0];
+    if (top) return Session.open(top.sessionFile);
+    return this.create();
+  }
+
+  delete(file: string): void {
+    fs.rmSync(file, { force: true });
+    if (fs.existsSync(this.latestFile) && fs.readFileSync(this.latestFile, "utf8").trim() === file) {
+      fs.rmSync(this.latestFile, { force: true });
+    }
+  }
+}

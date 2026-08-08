@@ -1,0 +1,122 @@
+/**
+ * 协议类型 — 内核与 UI 的共享合同。
+ * 对应 docs/design/protocol.md (v0.1)。分帧: JSONL, LF 唯一分隔符。
+ * 线格式: 每行一个 JSON 对象, `type` 为判别字段, 扁平结构。
+ */
+
+export const PROTOCOL_VERSION = "1.0";
+
+// ============ 基本类型 ============
+
+export type ToolName = "read" | "write" | "edit" | "bash" | "grep" | "find" | "ls";
+
+export interface Usage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+}
+
+export type ErrorCode = "auth" | "rate_limit" | "network" | "api" | "tool" | "internal";
+
+export type ToolStatus = "queued" | "waiting_confirm" | "running" | "done" | "failed" | "rejected";
+
+// ============ AgentEvent (内核→前端, 单向推送) ============
+
+export type AgentEvent =
+  // 一轮开始
+  | { type: "agent_start"; turnId: string; userMessageId: string }
+  // 流式文本增量 (token 级, 前端拼接渲染; 协议层不节流)
+  | { type: "message_delta"; turnId: string; messageId: string; delta: string }
+  | { type: "message_complete"; turnId: string; messageId: string }
+
+  // 工具调用: 卡片单一事实源
+  | { type: "tool_call"; turnId: string; toolCallId: string; tool: ToolName; params: unknown; summary: string }
+  | { type: "tool_status"; turnId: string; toolCallId: string; status: ToolStatus; error?: string }
+  | { type: "tool_result"; turnId: string; toolCallId: string; content: string; truncated?: boolean }
+
+  // 确认弹窗 (复用 toolCallId 与卡片关联, 弹窗是卡片的投影)
+  | { type: "confirm_request"; confirmId: string; toolCallId: string; tool: ToolName; summary: string; params: unknown }
+
+  // 会话级放行状态变化 (R4-2: 前端常驻状态条)
+  | { type: "auto_approve"; on: boolean }
+
+  // 轮结束与中断
+  | { type: "agent_done"; turnId: string; usage: Usage }
+  | { type: "interrupted"; turnId: string; partialMessage?: string }
+
+  // 错误: 均为最终错误 (重试已在内核耗尽); UI 提供"重试" = 重发 prompt
+  | { type: "error"; code: ErrorCode; message: string; retryable: boolean; turnId?: string }
+
+  // compaction (预告→开始→完成)
+  | { type: "compaction"; state: "started" | "completed"; foldedTurns?: number; summary?: string }
+
+  // 会话信息变化
+  | { type: "session_info"; sessionId: string; title: string; sessionFile: string };
+
+// ============ Request (前端→内核) ============
+
+export type Request =
+  | { id: string; type: "prompt"; text: string }
+  | { id: string; type: "confirm_answer"; confirmId: string; decision: "allow" | "reject" | "allow_session" }
+  | { id: string; type: "interrupt" }
+  | { id: string; type: "set_auto_approve"; on: boolean } // R4-2: 状态条开关
+  | { id: string; type: "new_session" }
+  | { id: string; type: "resume"; sessionFile?: string } // 缺省 = 最近会话
+  | { id: string; type: "list_sessions" }
+  | { id: string; type: "delete_session"; sessionFile: string };
+
+export type ConfirmDecision = "allow" | "reject" | "allow_session";
+
+// ============ Response (内核→前端, 与 Request.id 关联) ============
+
+export type Response =
+  | { id: string; type: "response"; ok: true; data?: unknown }
+  | { id: string; type: "response"; ok: false; error: { code: ErrorCode; message: string } };
+
+// ============ 握手 ============
+
+export interface HelloMessage {
+  type: "hello";
+  version: string;
+  cwd: string;
+  sessionFile: string;
+  capabilities?: string[];
+}
+
+export interface HelloAck {
+  type: "hello_ack";
+  version: string;
+}
+
+// ============ 会话消息 (resume 响应与 JSONL 共用) ============
+
+export interface SessionToolCall {
+  id: string;
+  tool: ToolName;
+  params: unknown;
+  summary: string;
+  status: ToolStatus;
+  result?: { content: string; truncated?: boolean; isError?: boolean };
+}
+
+export type SessionMessage =
+  | { id: string; role: "user"; text: string; ts: number }
+  | {
+      id: string;
+      role: "assistant";
+      text: string;
+      ts: number;
+      interrupted?: boolean;
+      toolCalls: SessionToolCall[];
+    };
+
+export interface SessionInfo {
+  id: string;
+  title: string;
+  sessionFile: string;
+  messages: SessionMessage[];
+}
+
+export const isRequest = (obj: unknown): obj is Request =>
+  typeof obj === "object" && obj !== null && "type" in obj && typeof (obj as { type: unknown }).type === "string";

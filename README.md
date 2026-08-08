@@ -1,0 +1,38 @@
+# ki
+
+类 [pi](https://pi.dev) 的 coding agent：TypeScript 内核 + Electron 桌面客户端。
+
+## 文档
+
+- [ARCHITECTURE.md](./ARCHITECTURE.md) — 架构定稿与决策记录
+- [CONTEXT.md](./CONTEXT.md) — 领域术语表
+- [docs/adr/](./docs/adr/) — 架构决策记录 (ADR)
+- [docs/design/](./docs/design/) — 设计决策 (agent loop / 协议 schema)
+
+## 结构
+
+| 包 | 说明 |
+|---|---|
+| `shared/` | 协议类型 (AgentEvent / Request / Response)，内核与 UI 共享合同 |
+| `core/` | 内核：agent loop / 工具 / 权限门 / provider / session / RPC |
+| `app/` | Electron 桌面客户端 (React) — 开发中 |
+
+## 快速开始（开发）
+
+```bash
+npm install
+npm run typecheck      # 类型检查 (shared + core)
+npm test               # 单元 + E2E 测试 (22 项, 用假 Provider, 不烧 token)
+npm run drive -- "你好，介绍一下这个项目"   # 驱动内核 RPC (真实 API)
+```
+
+**假 Provider (不烧 token)**: `KI_PROVIDER=fake` 环境变量让内核使用脚本化假模型——
+桌面开发与测试专用: `KI_PROVIDER=fake npm run drive -- "看看目录"`
+
+## 测试覆盖
+
+- `core/src/session/*.test.ts` — JSONL 写入/重放/resume、状态标记、SessionManager
+- `core/src/perm/*.test.ts` — 分层权限门 (只读自动/确认/会话级放行)
+- `core/src/tools/*.test.ts` — 7 个内置工具 (read/write/edit/bash/grep/find/ls)
+- `core/src/agent/*.test.ts` — agent loop (确认流/拒绝/中断/重试/compaction/轮次上限)
+- `core/test/e2e.test.ts` — 子进程 RPC 全链路 + 崩溃恢复同一会话

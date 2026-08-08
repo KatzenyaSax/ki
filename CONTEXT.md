@@ -1,0 +1,41 @@
+# CONTEXT — ki 领域术语表
+
+> 只收录术语与定义。架构见 ARCHITECTURE.md，决策背景见 docs/adr/。
+
+## 核心概念
+
+| 术语 | 定义 |
+|---|---|
+| **内核** (kernel / core) | 不含任何 UI 的 agent 逻辑主体：循环、工具、权限、会话、上下文。以库或子进程形态存在。 |
+| **前端** (client) | 消费事件流的 UI。v1 是桌面 App（app/），v2 可选终端 CLI（cli/）。 |
+| **事件流** (event stream) | 内核对外唯一契约：一串纯数据事件（`AgentEvent`），可 JSON 序列化，可流式消费。 |
+| **Agent 循环** (agent loop) | 内核的核心机制：组装消息 → 调 LLM → 执行工具 → 结果回填 → 重复，直到模型不再调用工具。 |
+| **会话** (session) | 一次对话的完整历史，持久化为 JSONL 文件，可恢复（resume）。 |
+| **工具** (tool) | 内核赋予模型的执行能力，形如 `{name, schema, execute}`。 |
+| **工作目录** (workspace) | agent 被允许操作的项目根目录，由用户在桌面端选择。 |
+
+## 工具与权限
+
+| 术语 | 定义 |
+|---|---|
+| **只读工具** (read-only tools) | read / grep / find / ls。自动执行，无需确认。 |
+| **写工具** (write tools) | write / edit / bash。执行前必须经过确认。 |
+| **确认** (confirmation) | 写工具执行前征求用户批准的交互，以 `confirm_request` 事件发起。 |
+| **会话级放行** (auto-approve) | 用户选择"本会话自动允许"后，写工具不再逐个确认（仍可撤销）。 |
+| **权限门** (permission gate) | 工具执行链上的拦截点，决定放行、确认或拒绝。 |
+
+## 模型与上下文
+
+| 术语 | 定义 |
+|---|---|
+| **适配器** (provider adapter) | 将某 LLM 供应商 API 归一为统一接口的实现。v1 仅 Anthropic。 |
+| **上下文文件** (context files) | AGENTS.md / CLAUDE.md，从工作目录向上查找并拼入系统提示词。 |
+| **系统提示词** (system prompt) | 发给模型的第一段指令：角色、规则、工具说明、上下文文件内容。 |
+| **交互回传** (interaction callback) | 前端反向发给内核的请求：确认应答、中断、转向。 |
+
+## 通信
+
+| 术语 | 定义 |
+|---|---|
+| **子进程 RPC** | 桌面端与内核进程之间的通信方式：stdio 上的 JSONL 协议，请求-响应 + 事件推送。 |
+| **内嵌调用** (in-process) | 同一进程内直接调用内核 API（v2 CLI 的选项，也用于测试）。 |

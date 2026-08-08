@@ -1,0 +1,68 @@
+# ki — 类 pi Coding Agent 架构 (v1.0 已定稿)
+
+> 架构蓝图。领域术语见 CONTEXT.md；关键决策的来龙去脉见 docs/adr/。
+
+## 目标
+
+类 [pi](https://pi.dev) 的 coding agent：TypeScript 内核 + 桌面 GUI（类 Codex Desktop / Claude Desktop 风格，面向非技术用户）。
+
+**v1 = 内核 + Electron 桌面 App**（终端 CLI 是 v2 可选前端）。
+
+## 核心原则
+
+1. `core/` 不依赖任何前端。内核对外只暴露"事件流"接口：纯数据、可 JSON 序列化。
+2. 前端都是事件流的消费者，谁消费都一样。
+3. **接口按 C（大而全）设计，实现只做 A（MVP）**；后续扩展只加模块，不重构。
+
+## 分层
+
+```
+┌────────────────────────────────────────────────┐
+│  前端层                                         │
+│  app/   Electron 桌面 GUI (React)               │
+│         ← spawn 内核子进程，JSONL RPC (stdio)    │
+└──────────┬─────────────────────────────────────┘
+           │ JSONL RPC
+┌──────────▼─────────────────────────────────────┐
+│  core/  内核 (纯TS, 零 UI 依赖, 可 headless)      │
+│   agent/   loop.ts  events.ts  system.ts         │
+│   tools/   read/write/edit/bash + grep/find/ls   │
+│   perm/    分层权限门 (只读自动/写操作确认)        │
+│   provider/ Anthropic 适配器 (抽象层保留)         │
+│   session/  JSONL 持久化 + resume                │
+│   context/  AGENTS.md 加载                       │
+└─────────────────────────────────────────────────┘
+```
+
+**RPC 是一等公民**：内核以子进程形式存在，桌面端通过 stdio JSONL 通信（参考 pi `--mode rpc` 协议设计）。未来 CLI 前端可内嵌或复用同一 RPC。
+
+## 模块职责
+
+| 模块 | 职责 | 关键接口 |
+|---|---|---|
+| **agent/loop** | 消息组装 → 调 LLM → 执行工具 → 循环，直到无工具调用 | `prompt(userMsg) → AsyncIterable<AgentEvent>` |
+| **agent/events** | `agent_start` / `message_delta` / `tool_call` / `tool_result` / `done` / `error` / `confirm_request` / `interrupt` | 前端唯一数据来源 |
+| **tools/** | 每个工具 = `{name, schema, execute()}` | 只读：read/grep/find/ls；写：write/edit/bash |
+| **perm/** | 分层权限门：只读自动放行，写操作/bash 发 `confirm_request`，支持会话级放行 | 挂在 tool 执行链上 |
+| **provider/** | LLM 适配器，统一流式 + tool calling 协议 | `stream({system, messages, tools})` |
+| **session/** | 消息历史 JSONL 持久化，resume；compaction 摘要压缩（v1 含） | 线性数组，树/分支是 v2 |
+| **context/** | AGENTS.md/CLAUDE.md 从工作目录向上查找并拼进 system prompt | — |
+| **rpc/** | 内核子进程入口：stdio JSONL 协议（读请求、发事件） | `ki-kernel --mode rpc` |
+
+## v1 交付物清单（MVP）
+
+- [x] **内核**: agent loop + Anthropic 流式/tool calling + 7 工具 + 权限门 + session JSONL + AGENTS.md + compaction 兜底截断（摘要路径 TODO）
+- [x] **RPC**: 内核子进程入口 (ki-kernel --mode rpc) + JSONL 协议（hello/prompt/confirm/interrupt/session 管理）
+- [ ] **桌面 App**: 聊天界面（流式消息、markdown 渲染、工具调用卡片、确认弹窗）、输入框、会话列表、设置页（API key）、工作目录选择 — 下一阶段
+- [ ] **小白体验**: 大白话确认文案、每步可视化、"本次会话自动允许"开关（协议已支持，UI 待做）
+
+## 决策记录
+
+1. **scope = MVP 实现，C 级架构** — 接口按最终形态画，v1 只填 MVP。**（修正）compaction 因长程任务需求提升为 v1 必做项。**
+2. **进程模型 = 内嵌 + RPC 双轨** — 事件流纯数据；桌面走子进程 RPC；CLI（v2）可内嵌可 RPC。
+3. **UI 愿景 = 桌面 GUI** — 类 Codex/Claude Desktop，面向小白；事件流支持 `confirm_request`/`interrupt` 交互回传。
+4. **桌面优先** — v1 = 内核 + 桌面 App；终端 CLI 降为 v2。
+5. **Electron + Node 20+** — 全 TS 栈；内核子进程 + JSONL RPC（同 Tauri sidecar 姿势，无需 Rust）。
+6. **权限 = 分层策略** — 只读自动；write/edit/bash 确认弹窗；会话级放行开关。
+7. **v1 只实现 Anthropic 适配器** — Provider 抽象保留；OpenAI 兼容层是后续最优先补的适配器。
+8. **渲染层 = React** — chat/markdown/高亮生态最全，参照 Claude Desktop/Codex 的实现基础。

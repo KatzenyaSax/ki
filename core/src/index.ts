@@ -1,0 +1,11 @@
+export { AgentLoop } from "./agent/loop.js";
+export { AnthropicProvider, MODEL_ALIASES, resolveModel } from "./provider/anthropic.js";
+export type { Provider, ProviderEvent, ProviderMessage, StreamRequest, ToolDefinition } from "./provider/types.js";
+export { ProviderError } from "./provider/types.js";
+export { PermissionGate } from "./perm/gate.js";
+export { builtinTools, summarizeToolCall } from "./tools/index.js";
+export type { Tool, ToolContext, ToolResult } from "./tools/index.js";
+export { Session, SessionManager } from "./session/session.js";
+export type { SessionEntry, SessionSummary } from "./session/session.js";
+export { loadContextFiles } from "./context/agents.js";
+export { RpcServer } from "./rpc/server.js";
