@@ -11,6 +11,7 @@
   "scripts": {
     "typecheck": "npm run typecheck --workspaces --if-present",
     "test": "npm run test --workspaces --if-present",
+    "dev": "npm run dev -w @ki/app",
     "dev:kernel": "npm run dev -w @ki/core",
     "drive": "npm run drive -w @ki/core"
   },
