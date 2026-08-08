@@ -46,7 +46,9 @@ export type SessionEntry =
       cacheWrite: number;
     }
   // 上下文快照 (最近一次调用的输入规模, 用于"当前占用%"语义; 重放取最后一条)
-  | { id: string; parentId?: string; ts: number; kind: "context"; input: number };
+  | { id: string; parentId?: string; ts: number; kind: "context"; input: number }
+  // 压缩摘要 (R3-3): 早期对话的结构化摘要 + 保留起点; LLM 视图从此截断, JSONL 全量保留
+  | { id: string; parentId?: string; ts: number; kind: "summary"; text: string; from: number };
 
 export class Session {
   readonly sessionId: string;
@@ -60,6 +62,9 @@ export class Session {
   private usage: Usage = { inputTokens: 0, outputTokens: 0, cacheRead: 0, cacheWrite: 0 };
   /** 最近一次调用的输入规模 (context 快照, 最后一条生效) */
   private lastInput = 0;
+  /** 压缩摘要 (最后一条生效); from = 保留的消息起始下标 */
+  private summary: string | null = null;
+  private summaryFrom = 0;
 
   private constructor(sessionFile: string, entries: SessionEntry[]) {
     this.sessionId = path.basename(sessionFile, ".jsonl");
@@ -165,6 +170,25 @@ export class Session {
     this.#append(entry);
   }
 
+  /** 设置压缩摘要: LLM 上下文视图 = [摘要, ...消息.from:]; JSONL 全量保留 (UI/导出不受影响) */
+  setSummary(text: string, from: number): void {
+    this.summary = text;
+    this.summaryFrom = Math.max(0, Math.min(from, this.messages.length));
+    const entry: SessionEntry = { id: newId(), ts: Date.now(), kind: "summary", text, from: this.summaryFrom };
+    this.#append(entry);
+  }
+
+  getSummary(): { text: string; from: number } | null {
+    return this.summary ? { text: this.summary, from: this.summaryFrom } : null;
+  }
+
+  /** LLM 组装视图: 有摘要时 = 摘要 + 保留段 (v2 真视图截断); 无摘要 = 全量 */
+  getContextMessages(): SessionMessage[] {
+    if (!this.summary) return this.messages;
+    const kept = this.messages.slice(this.summaryFrom);
+    return [{ id: "__summary__", role: "user", text: `[早期对话摘要]\n${this.summary}`, ts: 0 }, ...kept];
+  }
+
   // ---- 读取 ----
 
   getMessages(): SessionMessage[] {
@@ -240,6 +264,11 @@ export class Session {
       }
       case "context": {
         this.lastInput = entry.input; // 最后一条快照生效
+        break;
+      }
+      case "summary": {
+        this.summary = entry.text; // 最后一条生效
+        this.summaryFrom = entry.from;
         break;
       }
     }

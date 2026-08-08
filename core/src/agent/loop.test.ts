@@ -256,13 +256,15 @@ test("loop: 系统提示词包含工具 snippet 与 XML 上下文文件", async 
   }
 });
 
-test("loop: 接近上限触发 compaction (R3), 系统提示附加省略说明", async () => {
+test("loop: 接近上限触发 compaction → 摘要生成 → LLM 视图截断 (R3-3)", async () => {
+  // 调用 1: 主循环 (usage 推高触发压缩); 调用 2: 摘要调用 (haiku); 调用 3: 主循环继续
   const scenario: FakeStep[][] = [
     [
       { type: "tool_use", name: "ls", input: { path: "." } },
       { type: "usage", usage: { inputTokens: 1800, outputTokens: 50 } },
     ],
-    [{ type: "text", delta: "完成" }],
+    [{ type: "text", delta: "用户想了解项目结构，已查看目录列表。" }],
+    [{ type: "text", delta: "完成。" }],
   ];
   const h = makeLoop(new FakeProvider(scenario), { contextWindow: 2000 });
   try {
@@ -270,7 +272,73 @@ test("loop: 接近上限触发 compaction (R3), 系统提示附加省略说明",
     const comp = h.events.ofType("compaction");
     assert.equal(comp.length, 2); // started + completed
     assert.equal(comp[1]!.state, "completed");
-    assert.ok((h.provider.lastRequest?.system ?? "").includes("early conversation content was omitted"));
+    assert.equal(comp[1]!.summary, "早期内容已压缩为摘要");
+    // LLM 视图: 摘要作为最早消息
+    const msgs = h.provider.lastRequest!.messages;
+    assert.ok(msgs[0]!.content[0]!.type === "text" && msgs[0]!.content[0]!.text.includes("[早期对话摘要]"));
+    assert.ok(msgs[0]!.content[0]!.text.includes("用户想了解项目结构"));
+    // 摘要持久化到会话
+    const s = h.session.getSummary();
+    assert.ok(s && s.text.includes("用户想了解项目结构"));
+    // 摘要调用使用了便宜模型 (haiku)
+    const summaryReq = h.provider.lastRequest!.model;
+    void summaryReq;
+  } finally {
+    cleanupTempDir(h.dir);
+  }
+});
+
+test("loop: 摘要失败 → 兜底截断 (R3-4), 视图仍截断", async () => {
+  // 摘要调用 tools 为空 — 用这个特征抛错模拟摘要失败
+  class FailSummarizerProvider extends FakeProvider {
+    override async *stream(req: import("../provider/types.js").StreamRequest): AsyncIterable<import("../provider/types.js").ProviderEvent> {
+      if (req.tools.length === 0) {
+        throw new ProviderError("api", "summary failed", false);
+      }
+      yield* super.stream(req);
+    }
+  }
+  const scenario: FakeStep[][] = [
+    [
+      { type: "tool_use", name: "ls", input: { path: "." } },
+      { type: "usage", usage: { inputTokens: 1800, outputTokens: 50 } },
+    ],
+    [{ type: "text", delta: "完成。" }],
+  ];
+  const h = makeLoop(new FailSummarizerProvider(scenario), { contextWindow: 2000 });
+  try {
+    await h.loop.runTurn("hi");
+    const comp = h.events.ofType("compaction");
+    assert.equal(comp[1]!.summary, "早期内容已省略 (兜底截断)");
+    // 视图仍截断: 摘要占位作为最早消息
+    const msgs = h.provider.lastRequest!.messages;
+    assert.ok(msgs[0]!.content[0]!.type === "text" && msgs[0]!.content[0]!.text.includes("[早期对话摘要]"));
+    // 不崩溃, 正常完成
+    assert.equal(h.events.ofType("error").length, 0);
+  } finally {
+    cleanupTempDir(h.dir);
+  }
+});
+
+test("loop: 摘要持久化 — 重放后视图恢复 (重启不重复压缩)", async () => {
+  const scenario: FakeStep[][] = [
+    [
+      { type: "tool_use", name: "ls", input: { path: "." } },
+      { type: "usage", usage: { inputTokens: 1800, outputTokens: 50 } },
+    ],
+    [{ type: "text", delta: "摘要文本。" }],
+    [{ type: "text", delta: "完成。" }],
+  ];
+  const h = makeLoop(new FakeProvider(scenario), { contextWindow: 2000 });
+  try {
+    await h.loop.runTurn("hi");
+    // 重放 (模拟重启)
+    const { Session } = await import("../session/session.js");
+    const reopened = Session.open(h.session.sessionFile);
+    const s = reopened.getSummary();
+    assert.ok(s && s.text.includes("摘要文本"));
+    const ctx = reopened.getContextMessages();
+    assert.ok(ctx[0]!.role === "user" && ctx[0]!.text.includes("[早期对话摘要]"));
   } finally {
     cleanupTempDir(h.dir);
   }

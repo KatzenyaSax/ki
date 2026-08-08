@@ -41,6 +41,8 @@ export interface AgentLoopOptions {
   retryDelayMs?: number;
   /** 初始思考级别 (默认 medium) */
   thinkingLevel?: ThinkingLevel;
+  /** 摘要模型 (默认 haiku 便宜档; 可配置主模型) */
+  summarizerModel?: string;
 }
 
 export class AgentLoop {
@@ -49,9 +51,9 @@ export class AgentLoop {
   private usage: Usage = { inputTokens: 0, outputTokens: 0 };
   private pendingConfirms = new Map<string, (d: ConfirmDecision) => void>();
   private compactedThisTurn = false;
-  private omittedEarly = false; // 兜底截断后置位, 系统提示附加说明
   private thinkingLevel: ThinkingLevel = "medium";
   private lastInput = 0; // 最近一次调用的输入规模 (当前上下文占用)
+  private hasCompacted = false; // 会话级: 已压缩过不再触发 (视图已变小)
 
   constructor(private readonly opts: AgentLoopOptions) {
     this.thinkingLevel = opts.thinkingLevel ?? "medium";
@@ -76,7 +78,7 @@ export class AgentLoop {
     // 用量以持久化总账为基线 (重启后从 JSONL 恢复)
     this.usage = session.getUsage();
     this.compactedThisTurn = false;
-    this.omittedEarly = false;
+    this.hasCompacted = session.getSummary() !== null; // 重启后摘要视图已恢复 → 不再触发
   }
 
   /** R2-3: 用户中断 — 中止 LLM 请求, 杀 bash 子进程; 挂起的确认等同拒绝 (R4-1) */
@@ -159,7 +161,7 @@ export class AgentLoop {
   async #loop(turnId: string): Promise<void> {
     const maxTurns = this.opts.maxTurns ?? MAX_TURNS;
     for (let turns = 0; turns < maxTurns; turns++) {
-      this.#maybeCompact();
+      await this.#maybeCompact();
       const request = this.#buildRequest();
       const assistantMessageId = newId();
       const toolUses: { id: string; name: string; input: unknown }[] = [];
@@ -348,10 +350,10 @@ export class AgentLoop {
     };
   }
 
-  /** 会话语义视图 → Provider 消息 (assistant 的 tool_use 后紧跟 tool_result 的 user 消息) */
+  /** 会话语义视图 → Provider 消息 (assistant 的 tool_use 后紧跟 tool_result 的 user 消息); 使用上下文视图 (摘要截断) */
   #toProviderMessages(): ProviderMessage[] {
     const out: ProviderMessage[] = [];
-    for (const msg of this.#session.getMessages()) {
+    for (const msg of this.#session.getContextMessages()) {
       if (msg.role === "user") {
         out.push({ role: "user", content: [{ type: "text", text: msg.text }] });
         continue;
@@ -382,9 +384,6 @@ export class AgentLoop {
   #buildSystemPrompt(): string {
     // 工具一行式描述 (pi 风格 promptSnippet)
     const toolLines = this.opts.tools.map((t) => `- ${t.name}: ${t.snippet}`).join("\n");
-    const omitted = this.omittedEarly
-      ? "\n\nNote: early conversation content was omitted (fallback truncation). Ask the user for relevant details if needed."
-      : "";
     // 上下文文件: XML 包裹 (path 标注, pi 风格 project_instructions)
     const contextFiles = this.opts.contextFilesContent.trim()
       ? `\n\n<project_context>\n${this.opts.contextFilesContent.trim()}\n</project_context>`
@@ -407,7 +406,6 @@ export class AgentLoop {
       "- If the user rejects an operation, don't retry the same operation — change approach or explain why it's needed.",
       "- Follow the user's language; summarize what you did when the task is done.",
       "- Only operate on files inside the working directory.",
-      omitted,
       contextFiles,
       "",
       `Current working directory: ${this.opts.workspace.replace(/\\/g, "/")}`,
@@ -472,35 +470,88 @@ export class AgentLoop {
     }
   }
 
-  // ---- compaction (R3): 85% 主动触发; v1 实现兜底截断路径 (R3-4), 摘要路径预留 ----
+  // ---- compaction (R3): 85% 主动触发; 摘要路径 (haiku) + 兜底截断 (R3-4) ----
 
-  #maybeCompact(): void {
-    if (this.compactedThisTurn) return;
+  async #maybeCompact(): Promise<void> {
+    if (this.compactedThisTurn || this.hasCompacted) return;
     const window = this.opts.contextWindow ?? 200_000;
-    const est = this.#estimateTokens();
+    // 用最近一次调用的真实输入规模 (优先) 或文本估算; 压缩后视图变小, 不再重复触发
+    const est = this.lastInput > 0 ? this.lastInput : this.#estimateTokens();
     if (est < window * COMPACT_THRESHOLD) return;
 
     this.compactedThisTurn = true;
+    this.hasCompacted = true;
     this.emit({ type: "compaction", state: "started" });
 
     const messages = this.#session.getMessages();
-    let keep: typeof messages = [];
+    // 保留最近 ~30% 窗口的完整回合 (R3-2), 从尾部往回累计
+    let keepFrom = 0;
+    let keptTokens = 0;
     for (let i = messages.length - 1; i >= 0; i--) {
-      keep = [messages[i]!, ...keep];
-      if (this.#estimateMessages(keep) >= window * COMPACT_KEEP_RATIO) break;
+      keptTokens += this.#estimateMessages([messages[i]!]);
+      if (keptTokens >= window * COMPACT_KEEP_RATIO) {
+        keepFrom = i;
+        break;
+      }
     }
+    const oldMessages = messages.slice(0, keepFrom);
     const foldedTurns =
-      messages.filter((m) => m.role === "user").length - keep.filter((m) => m.role === "user").length;
+      messages.filter((m) => m.role === "user").length -
+      messages.slice(keepFrom).filter((m) => m.role === "user").length;
 
-    this.omittedEarly = true;
+    // 摘要路径 (R3-3): haiku 结构化摘要; 失败/中断/空 → 兜底截断 (R3-4)
+    let summary: string | null = null;
+    try {
+      summary = await this.#summarize(oldMessages);
+    } catch {
+      summary = null; // 摘要失败 → 截断兜底
+    }
+    if (!summary || !summary.trim()) {
+      summary = "早期对话内容已省略（摘要生成失败）。如需要相关信息，请向用户询问。";
+    }
+    this.#session.setSummary(summary, keepFrom);
     this.emit({
       type: "compaction",
       state: "completed",
       foldedTurns,
-      summary: "早期内容已省略 (兜底截断)",
+      summary: summary.startsWith("早期对话内容已省略") ? "早期内容已省略 (兜底截断)" : "早期内容已压缩为摘要",
     });
-    // TODO(R3-3): 摘要路径 — 用 summarizerModel (haiku) 生成结构化摘要替换截断;
-    // 需要 Session 支持"截断历史视图" (JSONL 全量保留不变, 仅影响 LLM 组装)。
+    // 视图已截断: 后续调用输入变小, 上下文占用自然回落
+  }
+
+  /** 摘要调用: 旧消息文本化 → haiku 生成结构化摘要 (thinking 关闭, 可中断) */
+  async #summarize(oldMessages: import("@ki/shared").SessionMessage[]): Promise<string | null> {
+    if (oldMessages.length === 0) return null;
+    // 文本化, 工具调用折叠为计数, 限制长度 (摘要模型不需要全部细节)
+    let toolCalls = 0;
+    let toolResults = 0;
+    const parts = oldMessages.map((m) => {
+      if (m.role === "user") return `用户: ${m.text}`;
+      toolCalls += m.toolCalls.length;
+      toolResults += m.toolCalls.filter((t) => t.result).length;
+      const text = m.text.trim() ? m.text : "(工具调用轮次)";
+      return `助手: ${text}`;
+    });
+    let body = parts.join("\n\n");
+    if (body.length > 60_000) body = body.slice(0, 60_000) + "\n...(截断)";
+    body += `\n\n[统计] 工具调用 ${toolCalls} 次, 已返回结果 ${toolResults} 次。`;
+
+    const system =
+      "你是对话摘要器。把用户的对话历史压缩成结构化中文摘要，保留：用户意图、关键决策、已完成/未完成事项、涉及的文件路径。" +
+      "工具调用细节不要逐字保留，折叠为计数。摘要控制在 300 字以内，只输出摘要正文。";
+    const model = this.opts.summarizerModel ?? "haiku";
+    let text = "";
+    for await (const ev of this.opts.provider.stream({
+      system,
+      messages: [{ role: "user", content: [{ type: "text", text: body }] }],
+      tools: [],
+      model,
+      signal: this.abort.signal,
+      thinking: { enabled: false, budget: 0 },
+    })) {
+      if (ev.type === "text") text += ev.delta;
+    }
+    return text.trim() || null;
   }
 
   #estimateTokens(): number {
