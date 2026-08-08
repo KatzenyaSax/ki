@@ -19,10 +19,10 @@ export type KernelStatus =
 export interface KiBridge {
   /** 向内核 RPC 发送请求 (prompt/confirm_answer/interrupt/...) */
   send(msg: unknown): Promise<unknown>;
-  /** 订阅内核事件流 (AgentEvent) */
-  onEvent(cb: (msg: unknown) => void): void;
-  /** 订阅内核进程状态 */
-  onStatus(cb: (status: KernelStatus, detail?: string) => void): void;
+  /** 订阅内核事件流 (AgentEvent), 返回取消订阅函数 */
+  onEvent(cb: (msg: unknown) => void): () => void;
+  /** 订阅内核进程状态, 返回取消订阅函数 */
+  onStatus(cb: (status: KernelStatus, detail?: string) => void): () => void;
   getSettings(): Promise<KiSettings>;
   setSettings(s: Partial<KiSettings>): Promise<void>;
   /** 打开文件夹选择器, 返回新工作目录或 null */

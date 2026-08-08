@@ -264,7 +264,7 @@ export function useKiApp(): KiApp {
     let resumed = false;
     let prevStatus: KernelStatus = "starting";
 
-    window.ki.onEvent((msg) => {
+    const unsubEvent = window.ki.onEvent((msg) => {
       const m = msg as { type: string; sessionFile?: string; id?: string } & Record<string, unknown>;
       if (m.type === "hello") {
         dispatch({ type: "hello", sessionFile: String(m.sessionFile ?? "") });
@@ -278,15 +278,12 @@ export function useKiApp(): KiApp {
       }
       if (m.type === "response") {
         dispatch({ type: "response", msg: m as unknown as Response });
-        if ((m as { id?: string }).id?.startsWith("req-") && m.ok === true) {
-          // 无特殊处理
-        }
         return;
       }
       dispatch({ type: "event", event: msg as AgentEvent });
     });
 
-    window.ki.onStatus((status, detail) => {
+    const unsubStatus = window.ki.onStatus((status, detail) => {
       dispatch({ type: "status", status, detail });
       if (prevStatus === "restarting" && status === "starting") {
         // 崩溃后自动重启完成 (R5-3)
@@ -297,6 +294,12 @@ export function useKiApp(): KiApp {
     });
 
     void window.ki.getSettings().then((s) => dispatch({ type: "settings-loaded", settings: s }));
+
+    // StrictMode 开发模式会 mount 两次: 必须清理订阅, 否则事件重复派发
+    return () => {
+      unsubEvent();
+      unsubStatus();
+    };
   }, [request, send]);
 
   const confirm = useCallback(

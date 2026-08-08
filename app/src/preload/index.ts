@@ -9,10 +9,14 @@ import type { KiBridge } from "../shared/bridge.js";
 const bridge: KiBridge = {
   send: (msg) => ipcRenderer.invoke("kernel:send", msg),
   onEvent: (cb) => {
-    ipcRenderer.on("kernel:events", (_e, msg) => cb(msg));
+    const handler = (_e: Electron.IpcRendererEvent, msg: unknown) => cb(msg);
+    ipcRenderer.on("kernel:events", handler);
+    return () => ipcRenderer.removeListener("kernel:events", handler);
   },
   onStatus: (cb) => {
-    ipcRenderer.on("kernel:status", (_e, status, detail) => cb(status, detail));
+    const handler = (_e: Electron.IpcRendererEvent, status: KernelStatus, detail?: string) => cb(status, detail);
+    ipcRenderer.on("kernel:status", handler);
+    return () => ipcRenderer.removeListener("kernel:status", handler);
   },
   getSettings: () => ipcRenderer.invoke("settings:get"),
   setSettings: (s) => ipcRenderer.invoke("settings:set", s),
