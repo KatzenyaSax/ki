@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
-import type { SessionInfo, SessionMessage, SessionToolCall, ToolName } from "@ki/shared";
+import type { SessionInfo, SessionMessage, SessionToolCall, ToolName, WorkspaceSummary } from "@ki/shared";
 import { newId } from "../util/misc.js";
 
 /**
@@ -194,10 +194,17 @@ export interface SessionSummary {
 export class SessionManager {
   constructor(private readonly dir: string) {}
 
-  /** 会话目录: ~/.ki/sessions/<workspace-hash> (不污染用户项目) */
+  /** 会话目录: ~/.ki/sessions/<workspace-hash> (不污染用户项目); 写入 .workspace 标记便于反向查找 */
   static forWorkspace(workspace: string): SessionManager {
-    const hash = crypto.createHash("sha1").update(path.resolve(workspace)).digest("hex").slice(0, 8);
-    return new SessionManager(path.join(os.homedir(), ".ki", "sessions", hash));
+    const resolved = path.resolve(workspace);
+    const hash = crypto.createHash("sha1").update(resolved).digest("hex").slice(0, 8);
+    const dir = path.join(os.homedir(), ".ki", "sessions", hash);
+    fs.mkdirSync(dir, { recursive: true });
+    const marker = path.join(dir, ".workspace");
+    if (!fs.existsSync(marker) || fs.readFileSync(marker, "utf8").trim() !== resolved) {
+      fs.writeFileSync(marker, resolved, "utf8");
+    }
+    return new SessionManager(dir);
   }
 
   /** 最近会话索引: mtime 精度不足以区分同毫秒创建, 用索引文件保证确定性 */
@@ -253,4 +260,26 @@ export class SessionManager {
       fs.rmSync(this.latestFile, { force: true });
     }
   }
+}
+
+/** 全部历史工作空间 + 各自会话 (侧边栏树, 按最近会话时间倒序) */
+export function listAllWorkspaces(baseDir?: string): WorkspaceSummary[] {
+  const root = baseDir ?? path.join(os.homedir(), ".ki", "sessions");
+  if (!fs.existsSync(root)) return [];
+  const out: WorkspaceSummary[] = [];
+  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const marker = path.join(root, entry.name, ".workspace");
+    if (!fs.existsSync(marker)) continue; // 无标记的目录不是工作空间
+    const workspace = fs.readFileSync(marker, "utf8").trim();
+    if (!workspace) continue;
+    const sessions = new SessionManager(path.join(root, entry.name)).list();
+    out.push({ workspace, sessions });
+  }
+  out.sort((a, b) => {
+    const ta = a.sessions[0]?.updated ?? 0;
+    const tb = b.sessions[0]?.updated ?? 0;
+    return tb - ta;
+  });
+  return out;
 }

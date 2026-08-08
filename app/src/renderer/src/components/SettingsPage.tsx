@@ -46,10 +46,6 @@ export function SettingsPage({ app }: { app: KiApp }) {
     await save();
   };
 
-  const changeWorkspace = async () => {
-    await window.ki.pickWorkspace();
-  };
-
   return (
     <main className="settings">
       <header className="chat-header">
@@ -105,17 +101,6 @@ export function SettingsPage({ app }: { app: KiApp }) {
             {testResult === "ok" && <span className="test-ok">✓ 连接正常</span>}
             {testResult === "fail" && <span className="test-fail">✗ 连接失败，请检查 API key</span>}
           </div>
-        </section>
-
-        <section className="settings-section">
-          <h2>工作目录</h2>
-          <div className="settings-workspace">
-            <code>{state.workspace}</code>
-            <button className="btn ghost small" onClick={() => void changeWorkspace()}>
-              更换目录
-            </button>
-          </div>
-          <p className="settings-hint">AI 可以读写此目录内的文件；写操作会先询问你。</p>
         </section>
 
         <section className="settings-section">

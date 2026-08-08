@@ -1,7 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { Session, SessionManager } from "./session.js";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import { Session, SessionManager, listAllWorkspaces } from "./session.js";
 import { makeTempDir, cleanupTempDir } from "../test-utils.js";
 
 test("Session: 写入与重放 (resume) 保持一致", () => {
@@ -52,6 +54,37 @@ test("Session: 拒绝与失败的状态标记", () => {
     assert.equal(c2!.result!.isError, true);
   } finally {
     cleanupTempDir(dir);
+  }
+});
+
+test("listAllWorkspaces: 扫描全部工作空间与会话 (按最近会话倒序)", () => {
+  const base = makeTempDir();
+  try {
+    const wsA = path.join(base, "proj-a");
+    const wsB = path.join(base, "proj-b");
+    const hashA = crypto.createHash("sha1").update(path.resolve(wsA)).digest("hex").slice(0, 8);
+    const hashB = crypto.createHash("sha1").update(path.resolve(wsB)).digest("hex").slice(0, 8);
+    const dirA = path.join(base, hashA);
+    const dirB = path.join(base, hashB);
+    for (const [dir, ws] of [[dirA, wsA], [dirB, wsB]] as const) {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, ".workspace"), path.resolve(ws), "utf8");
+    }
+    const sA = new SessionManager(dirA).create();
+    sA.setTitle("项目 A 会话");
+    const sB = new SessionManager(dirB).create();
+    sB.setTitle("项目 B 会话");
+
+    const list = listAllWorkspaces(base);
+    assert.equal(list.length, 2);
+    const a = list.find((w) => w.workspace === path.resolve(wsA));
+    assert.ok(a);
+    assert.equal(a!.sessions[0]!.title, "项目 A 会话");
+    // 无 .workspace 标记的目录被忽略
+    fs.mkdirSync(path.join(base, "no-marker"), { recursive: true });
+    assert.equal(listAllWorkspaces(base).length, 2);
+  } finally {
+    cleanupTempDir(base);
   }
 });
 

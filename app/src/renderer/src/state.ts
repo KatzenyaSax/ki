@@ -7,6 +7,7 @@ import type {
   ThinkingLevel,
   ToolName,
   Usage,
+  WorkspaceSummary,
 } from "@ki/shared";
 import type { KernelStatus, KiSettings } from "../../shared/bridge.js";
 
@@ -62,6 +63,10 @@ export interface UiState {
   model: string;
   /** 思考级别 */
   thinking: ThinkingLevel;
+  /** 全部历史工作空间 + 会话 (侧边栏树) */
+  workspaces: WorkspaceSummary[];
+  /** 切换工作空间后待恢复的会话文件; "new" = 开新会话 */
+  pendingResume: string | "new" | null;
 }
 
 const DEFAULT_MODEL = "claude-sonnet-4-5";
@@ -87,6 +92,8 @@ const initialState: UiState = {
   contextWindow: 200_000,
   model: DEFAULT_MODEL,
   thinking: DEFAULT_THINKING,
+  workspaces: [],
+  pendingResume: null,
 };
 
 export type Action =
@@ -96,6 +103,9 @@ export type Action =
   | { type: "response"; msg: Response }
   | { type: "status"; status: KernelStatus; detail?: string }
   | { type: "settings-loaded"; settings: KiSettings }
+  | { type: "workspaces"; workspaces: WorkspaceSummary[] }
+  | { type: "workspace-switching"; path: string; resume?: string | null }
+  | { type: "workspace-switched" }
   | { type: "set-settings-view"; on: boolean }
   | { type: "sessions"; sessions: SessionListItem[] }
   | { type: "local-user-msg"; text: string }
@@ -237,6 +247,16 @@ export function reducer(state: UiState, action: Action): UiState {
         model: action.settings.model ?? DEFAULT_MODEL,
       };
 
+    case "workspaces":
+      return { ...state, workspaces: action.workspaces };
+
+    case "workspace-switching":
+      // 立即切 workspace + 清空旧会话视图; 等 hello 后 resume/new_session
+      return { ...state, workspace: action.path, pendingResume: action.resume ?? null, messages: [], cards: {}, sessionTitle: "", usage: null, streamingId: null, busy: false };
+
+    case "workspace-switched":
+      return { ...state, pendingResume: null };
+
     case "thinking":
       return { ...state, thinking: action.level };
 
@@ -281,11 +301,18 @@ export interface KiApp {
   toggleSettings: (on: boolean) => void;
   refreshSettings: () => void;
   setThinking: (level: ThinkingLevel) => void;
+  refreshWorkspaces: () => void;
+  switchWorkspace: (path: string, resume?: string | "new" | null) => void;
+  createWorkspace: () => Promise<void>;
+  newSessionIn: (path: string) => void;
 }
 
 export function useKiApp(): KiApp {
   const [state, dispatch] = useReducer(reducer, initialState);
   const seqRef = useRef(0);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const pendingResumeRef = useRef<string | null>(null);
 
   const send = useCallback((msg: unknown) => {
     void window.ki.send(msg);
@@ -306,11 +333,16 @@ export function useKiApp(): KiApp {
       if (m.type === "hello") {
         dispatch({ type: "hello", sessionFile: String(m.sessionFile ?? "") });
         dispatch({ type: "hello-meta", contextWindow: m.contextWindow });
-        if (!resumed) {
-          resumed = true;
-          // R7-2: 请求完整会话, 清空重绘
-          request("resume");
+        if (!resumed || pendingResumeRef.current) {
+          // 工作空间切换后: 恢复目标会话 / 开新会话; 首次启动: 默认恢复最近会话
+          const target = pendingResumeRef.current;
+          pendingResumeRef.current = null;
+          dispatch({ type: "workspace-switched" });
+          if (target === "new") request("new_session");
+          else request("resume", target ? { sessionFile: target } : {});
           request("list_sessions");
+          request("list_workspaces");
+          resumed = true;
         }
         return;
       }
@@ -400,5 +432,43 @@ export function useKiApp(): KiApp {
     [request],
   );
 
-  return { state, send, request, confirm, sendPrompt, interrupt, refreshSessions, newSession, resumeSession, deleteSession, setAutoApprove, dismissNotice, toggleSettings, refreshSettings, setThinking };
+  /** 刷新工作空间树 */
+  const refreshWorkspaces = useCallback(() => {
+    request("list_workspaces");
+  }, [request]);
+
+  /** 切换工作空间: 主进程重启内核 → hello → 恢复目标会话 */
+  const switchWorkspace = useCallback(
+    (path: string, resume?: string | null) => {
+      pendingResumeRef.current = resume ?? null;
+      dispatch({ type: "workspace-switching", path, resume });
+      void window.ki.switchWorkspace(path);
+    },
+    [],
+  );
+
+  /** 创建新的工作空间 (文件夹选择器) */
+  const createWorkspace = useCallback(async () => {
+    const ws = await window.ki.pickWorkspace();
+    if (ws) {
+      dispatch({ type: "workspace-switching", path: ws, resume: null });
+      pendingResumeRef.current = null;
+      dispatch({ type: "settings-loaded", settings: await window.ki.getSettings() });
+      refreshWorkspaces();
+    }
+  }, [refreshWorkspaces]);
+
+  /** 在指定工作空间开新会话 (非当前空间先切换) */
+  const newSessionIn = useCallback(
+    (path: string) => {
+      if (path === stateRef.current?.workspace) {
+        newSession();
+      } else {
+        switchWorkspace(path, "new");
+      }
+    },
+    [newSession, switchWorkspace],
+  );
+
+  return { state, send, request, confirm, sendPrompt, interrupt, refreshSessions, newSession, resumeSession, deleteSession, setAutoApprove, dismissNotice, toggleSettings, refreshSettings, setThinking, refreshWorkspaces, switchWorkspace, createWorkspace, newSessionIn };
 }

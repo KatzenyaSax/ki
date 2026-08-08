@@ -21,6 +21,7 @@ const bridge: KiBridge = {
   getSettings: () => ipcRenderer.invoke("settings:get"),
   setSettings: (s) => ipcRenderer.invoke("settings:set", s),
   pickWorkspace: () => ipcRenderer.invoke("workspace:pick"),
+  switchWorkspace: (path) => ipcRenderer.invoke("workspace:switch", path),
 };
 
 contextBridge.exposeInMainWorld("ki", bridge);

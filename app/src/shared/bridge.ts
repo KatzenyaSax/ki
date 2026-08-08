@@ -30,4 +30,6 @@ export interface KiBridge {
   setSettings(s: Partial<KiSettings>): Promise<void>;
   /** 打开文件夹选择器, 返回新工作目录或 null */
   pickWorkspace(): Promise<string | null>;
+  /** 切换工作空间: 保存设置并重启内核 (渲染层随后 resume) */
+  switchWorkspace(path: string): Promise<void>;
 }

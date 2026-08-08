@@ -101,6 +101,12 @@ ipcMain.handle("workspace:pick", async () => {
   return workspace;
 });
 
+ipcMain.handle("workspace:switch", (_e, path: string) => {
+  workspace = path;
+  saveSettings({ ...loadSettings(), workspace });
+  startKernel();
+});
+
 // ---- 生命周期 ----
 
 void app.whenReady().then(() => {

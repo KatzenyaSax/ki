@@ -158,6 +158,26 @@ const THINKING_OPTIONS: { level: "off" | "low" | "medium" | "high" | "max"; labe
   { level: "max", label: "最高" },
 ];
 
+/** pi 风格数字: 183k / 268k / 60M */
+function fmtTokens(n: number): string {
+  if (n < 1000) return String(n);
+  if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k`;
+  return `${(n / 1_000_000).toFixed(1)}M`;
+}
+
+/** 粗略成本估算 (每百万 token USD; 按模型档位取价) */
+const PRICING: Record<string, { in: number; out: number; read: number; write: number }> = {
+  opus: { in: 15, out: 75, read: 1.5, write: 18.75 },
+  sonnet: { in: 3, out: 15, read: 0.3, write: 3.75 },
+  haiku: { in: 1, out: 5, read: 0.1, write: 1.25 },
+};
+
+function estimateCost(model: string, u: { inputTokens: number; outputTokens: number; cacheRead?: number; cacheWrite?: number }): number {
+  const key = model.includes("opus") ? "opus" : model.includes("haiku") ? "haiku" : "sonnet";
+  const p = PRICING[key] ?? PRICING.sonnet!;
+  return (u.inputTokens * p.in + u.outputTokens * p.out + (u.cacheRead ?? 0) * p.read + (u.cacheWrite ?? 0) * p.write) / 1e6;
+}
+
 function Composer({ app }: { app: KiApp }) {
   const { state, sendPrompt, interrupt, toggleSettings, setThinking } = app;
   const [text, setText] = useState("");
@@ -165,12 +185,15 @@ function Composer({ app }: { app: KiApp }) {
 
   const canSend = text.trim().length > 0 && !state.busy;
 
-  // 上下文占用 (usage 累计 / contextWindow)
+  // pi 风格用量: ↑↓R W CH $ %/window (auto)
   const usage = state.usage;
   const usedTokens = usage ? usage.inputTokens + usage.outputTokens : 0;
-  const ctxPct = Math.min(100, Math.round((usedTokens / state.contextWindow) * 100));
-  const ctxColor = ctxPct >= 85 ? "red" : ctxPct >= 60 ? "yellow" : "green";
-  const ctxLabel = usage ? `${(usedTokens / 1000).toFixed(1)}k / ${(state.contextWindow / 1000).toFixed(0)}k` : "-";
+  const ctxPct = state.contextWindow > 0 ? Math.min(100, (usedTokens / state.contextWindow) * 100) : 0;
+  const usageText = usage
+    ? `↑${fmtTokens(usage.inputTokens)} ↓${fmtTokens(usage.outputTokens)} R${fmtTokens(usage.cacheRead ?? 0)} W${fmtTokens(usage.cacheWrite ?? 0)} ` +
+      `CH${usage.inputTokens + (usage.cacheRead ?? 0) > 0 ? (((usage.cacheRead ?? 0) / (usage.inputTokens + (usage.cacheRead ?? 0))) * 100).toFixed(1) : "0.0"}% ` +
+      `$${estimateCost(state.model, usage).toFixed(3)} ${ctxPct.toFixed(1)}%/${fmtTokens(state.contextWindow)} (auto)`
+    : `↑0 ↓0 R0 W0 CH0.0% $0.000 0.0%/${fmtTokens(state.contextWindow)} (auto)`;
 
   const submit = () => {
     if (state.busy) return;
@@ -214,11 +237,11 @@ function Composer({ app }: { app: KiApp }) {
             </button>
           ))}
         </span>
-        <span className={`ctx-usage ${ctxColor}`} title="上下文窗口占用 (token)">
-          <span className="ctx-bar">
-            <span className={`ctx-fill ${ctxColor}`} style={{ width: `${Math.max(2, ctxPct)}%` }} />
-          </span>
-          上下文 {ctxPct}% · {ctxLabel}
+        <span
+          className={`usage-text${ctxPct >= 85 ? " red" : ctxPct >= 60 ? " yellow" : ""}`}
+          title="↑输入 ↓输出 R缓存读 W缓存写 CH缓存命中率 $成本 · 上下文占用/窗口 (auto=自动压缩)"
+        >
+          {usageText}
         </span>
       </div>
       <textarea

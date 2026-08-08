@@ -3,6 +3,7 @@ import type { AgentEvent, Request, Response, SessionInfo } from "@ki/shared";
 import { PROTOCOL_VERSION } from "@ki/shared";
 import type { AgentLoop } from "../agent/loop.js";
 import type { SessionManager } from "../session/session.js";
+import { listAllWorkspaces } from "../session/session.js";
 import type { Session } from "../session/session.js";
 
 /**
@@ -147,6 +148,11 @@ export class RpcServer {
       }
       case "list_sessions": {
         respond({ sessions: this.deps.sessionManager.list() });
+        return;
+      }
+      case "list_workspaces": {
+        const { listAllWorkspaces } = await import("../session/session.js");
+        respond({ workspaces: listAllWorkspaces() });
         return;
       }
       case "delete_session": {

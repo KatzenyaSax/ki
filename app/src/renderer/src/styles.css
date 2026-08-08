@@ -110,35 +110,93 @@ body {
   margin: 12px 12px 8px;
 }
 
-.sidebar-workspace {
-  margin: 0 12px 8px;
-  padding: 8px 12px;
-  background: var(--bg);
-  border: 1px solid var(--border);
+/* 工作空间树 */
+
+.ws-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 8px;
+}
+
+.ws-item {
+  margin-bottom: 4px;
   border-radius: 8px;
+}
+
+.ws-item.active {
+  background: var(--accent-soft);
+}
+
+.ws-head {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  overflow: hidden;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  user-select: none;
 }
 
-.sidebar-workspace-label {
-  font-size: 11px;
-  color: var(--text-dim);
+.ws-head:hover {
+  background: var(--bg-input);
 }
 
-.sidebar-workspace-path {
-  font-size: 12px;
+.ws-icon {
+  font-size: 13px;
+}
+
+.ws-name {
+  flex: 1;
+  font-size: 13px;
+  font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  direction: rtl;
+}
+
+.ws-count {
+  font-size: 11px;
+  color: var(--text-dim);
+  background: var(--bg-input);
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+
+.ws-add {
+  font-size: 14px;
+  color: var(--text-dim);
+  padding: 0 6px;
+  border-radius: 4px;
+  visibility: hidden;
+}
+
+.ws-head:hover .ws-add {
+  visibility: visible;
+}
+
+.ws-add:hover {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.ws-sessions {
+  padding: 2px 0 6px 22px;
+}
+
+.ws-empty {
+  font-size: 12px;
+  color: var(--text-dim);
+  padding: 4px 12px;
 }
 
 .session-list {
   flex: 1;
   overflow-y: auto;
   padding: 0 8px;
+}
+
+.ws-sessions .session-item {
+  padding: 7px 10px;
 }
 
 .session-item {
@@ -672,50 +730,20 @@ body {
   font-weight: 600;
 }
 
-.ctx-usage {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.usage-text {
+  font-family: "Cascadia Code", Consolas, monospace;
   font-size: 12px;
   color: var(--text-dim);
   margin-left: auto;
+  white-space: nowrap;
+  user-select: text;
 }
 
-.ctx-bar {
-  width: 90px;
-  height: 6px;
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  overflow: hidden;
-}
-
-.ctx-fill {
-  display: block;
-  height: 100%;
-  border-radius: 999px;
-  transition: width 0.4s;
-}
-
-.ctx-fill.green,
-.ctx-usage.green {
-  background: var(--green);
-  color: var(--green);
-}
-
-.ctx-fill.yellow {
-  background: var(--yellow);
-}
-
-.ctx-usage.yellow {
+.usage-text.yellow {
   color: var(--yellow);
 }
 
-.ctx-fill.red {
-  background: var(--red);
-}
-
-.ctx-usage.red {
+.usage-text.red {
   color: var(--red);
 }
 

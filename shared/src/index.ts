@@ -75,6 +75,7 @@ export type Request =
   | { id: string; type: "new_session" }
   | { id: string; type: "resume"; sessionFile?: string } // 缺省 = 最近会话
   | { id: string; type: "list_sessions" }
+  | { id: string; type: "list_workspaces" } // 全部历史工作空间 + 各自会话
   | { id: string; type: "delete_session"; sessionFile: string };
 
 export type ConfirmDecision = "allow" | "reject" | "allow_session";
@@ -128,6 +129,11 @@ export interface SessionInfo {
   title: string;
   sessionFile: string;
   messages: SessionMessage[];
+}
+
+export interface WorkspaceSummary {
+  workspace: string;
+  sessions: { sessionFile: string; title: string; updated: number }[];
 }
 
 export const isRequest = (obj: unknown): obj is Request =>
