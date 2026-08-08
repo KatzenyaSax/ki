@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { KiBridge } from "../shared/bridge.js";
+import type { KiBridge, KernelStatus } from "../shared/bridge.js";
 
 /**
  * preload: contextBridge 暴露 window.ki — 渲染进程与主进程/内核的唯一通道。
