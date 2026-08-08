@@ -195,10 +195,11 @@ function Composer({ app }: { app: KiApp }) {
 
   const canSend = text.trim().length > 0 && !state.busy;
 
-  // pi 风格用量: ↑↓R W CH $ %/window (auto)
+  // pi 风格用量: ↑↓R W CH $ 为累计统计; 百分比为"最近一次调用的输入规模 / 窗口" (真实占用)
   const usage = state.usage;
+  const ctxPct = state.contextWindow > 0 ? Math.min(100, (state.lastInput / state.contextWindow) * 100) : 0;
   const usedTokens = usage ? usage.inputTokens + usage.outputTokens : 0;
-  const ctxPct = state.contextWindow > 0 ? Math.min(100, (usedTokens / state.contextWindow) * 100) : 0;
+  void usedTokens;
   const usageText = usage
     ? `↑${fmtTokens(usage.inputTokens)} ↓${fmtTokens(usage.outputTokens)} R${fmtTokens(usage.cacheRead ?? 0)} W${fmtTokens(usage.cacheWrite ?? 0)} ` +
       `CH${usage.inputTokens + (usage.cacheRead ?? 0) > 0 ? (((usage.cacheRead ?? 0) / (usage.inputTokens + (usage.cacheRead ?? 0))) * 100).toFixed(1) : "0.0"}% ` +

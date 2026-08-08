@@ -51,6 +51,7 @@ export class AgentLoop {
   private compactedThisTurn = false;
   private omittedEarly = false; // 兜底截断后置位, 系统提示附加说明
   private thinkingLevel: ThinkingLevel = "medium";
+  private lastInput = 0; // 最近一次调用的输入规模 (当前上下文占用)
 
   constructor(private readonly opts: AgentLoopOptions) {
     this.thinkingLevel = opts.thinkingLevel ?? "medium";
@@ -183,6 +184,8 @@ export class AgentLoop {
               cacheRead: (this.usage.cacheRead ?? 0) + (ev.usage.cacheRead ?? 0),
               cacheWrite: (this.usage.cacheWrite ?? 0) + (ev.usage.cacheWrite ?? 0),
             };
+            // 最近一次调用的输入规模 = 该次调用上报的 input + cacheRead
+            this.lastInput = ev.usage.inputTokens + (ev.usage.cacheRead ?? 0);
           }
         }
       } catch (err) {
@@ -420,11 +423,12 @@ export class AgentLoop {
       title: info.title,
       sessionFile: info.sessionFile,
       usage: info.usage,
+      lastInput: info.lastInput,
       contextWindow: this.opts.contextWindow ?? 200_000,
     });
   }
 
-  /** 将本轮的用量增量持久化 (绝对值 - 上次落盘基线) */
+  /** 将本轮的用量增量持久化 (绝对值 - 上次落盘基线); 同时落上下文快照 */
   #persistUsage(): void {
     const baseline = this.#session.getUsage();
     const delta = {
@@ -434,6 +438,7 @@ export class AgentLoop {
       cacheWrite: Math.max(0, (this.usage.cacheWrite ?? 0) - (baseline.cacheWrite ?? 0)),
     };
     this.#session.appendUsage(delta);
+    this.#session.appendContextSnapshot(this.lastInput);
     // 内存与持久化对齐
     this.usage = this.#session.getUsage();
   }

@@ -44,7 +44,9 @@ export type SessionEntry =
       output: number;
       cacheRead: number;
       cacheWrite: number;
-    };
+    }
+  // 上下文快照 (最近一次调用的输入规模, 用于"当前占用%"语义; 重放取最后一条)
+  | { id: string; parentId?: string; ts: number; kind: "context"; input: number };
 
 export class Session {
   readonly sessionId: string;
@@ -56,6 +58,8 @@ export class Session {
   private entries: SessionEntry[] = [];
   /** 会话累计用量 (usage 条目累加, 持久化) */
   private usage: Usage = { inputTokens: 0, outputTokens: 0, cacheRead: 0, cacheWrite: 0 };
+  /** 最近一次调用的输入规模 (context 快照, 最后一条生效) */
+  private lastInput = 0;
 
   private constructor(sessionFile: string, entries: SessionEntry[]) {
     this.sessionId = path.basename(sessionFile, ".jsonl");
@@ -150,6 +154,17 @@ export class Session {
     return { ...this.usage };
   }
 
+  /** 最近一次调用的输入规模 (当前上下文占用, 持久化) */
+  getLastInput(): number {
+    return this.lastInput;
+  }
+
+  /** 追加上下文快照 */
+  appendContextSnapshot(input: number): void {
+    const entry: SessionEntry = { id: newId(), ts: Date.now(), kind: "context", input };
+    this.#append(entry);
+  }
+
   // ---- 读取 ----
 
   getMessages(): SessionMessage[] {
@@ -163,6 +178,7 @@ export class Session {
       sessionFile: this.sessionFile,
       messages: this.messages,
       usage: this.getUsage(),
+      lastInput: this.lastInput,
     };
   }
 
@@ -220,6 +236,10 @@ export class Session {
         this.usage.outputTokens += entry.output;
         this.usage.cacheRead = (this.usage.cacheRead ?? 0) + entry.cacheRead;
         this.usage.cacheWrite = (this.usage.cacheWrite ?? 0) + entry.cacheWrite;
+        break;
+      }
+      case "context": {
+        this.lastInput = entry.input; // 最后一条快照生效
         break;
       }
     }

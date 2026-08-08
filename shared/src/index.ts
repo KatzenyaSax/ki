@@ -63,6 +63,8 @@ export type AgentEvent =
       title: string;
       sessionFile: string;
       usage?: Usage;
+      /** 最近一次调用的输入规模 (百分比语义) */
+      lastInput?: number;
       contextWindow?: number;
     };
 
@@ -136,6 +138,8 @@ export interface SessionInfo {
   messages: SessionMessage[];
   /** 会话累计 token 用量 (持久化, 重启后保留) */
   usage?: Usage;
+  /** 最近一次调用的输入规模 (当前上下文占用, 持久化) */
+  lastInput?: number;
 }
 
 export interface WorkspaceSummary {

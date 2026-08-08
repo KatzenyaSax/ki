@@ -55,8 +55,10 @@ export interface UiState {
   sessions: SessionListItem[];
   streamingId: string | null;
   reqSeq: number;
-  /** 当前会话累计 token 用量 (session_info 上报, 供上下文占用条) */
+  /** 当前会话累计 token 用量 (session_info 上报, 供 ↑↓R W CH $ 统计) */
   usage: Usage | null;
+  /** 最近一次调用的输入规模 (当前上下文占用%, 持久化) */
+  lastInput: number;
   /** 上下文窗口大小 (hello 上报) */
   contextWindow: number;
   /** 当前模型 (settings.model) */
@@ -91,6 +93,7 @@ const initialState: UiState = {
   streamingId: null,
   reqSeq: 0,
   usage: null,
+  lastInput: 0,
   contextWindow: 200_000,
   model: DEFAULT_MODEL,
   thinking: DEFAULT_THINKING,
@@ -213,6 +216,7 @@ export function reducer(state: UiState, action: Action): UiState {
             sessionFile: e.sessionFile,
             sessionTitle: e.title,
             usage: e.usage ?? state.usage,
+            lastInput: e.lastInput ?? state.lastInput,
             contextWindow: e.contextWindow ?? state.contextWindow,
           };
         default:
@@ -225,19 +229,20 @@ export function reducer(state: UiState, action: Action): UiState {
       if (msg.ok) {
         const data = msg.data as
           | {
-              session?: { messages: SessionMessage[]; title: string; sessionFile: string; usage?: Usage };
+              session?: { messages: SessionMessage[]; title: string; sessionFile: string; usage?: Usage; lastInput?: number };
               sessions?: SessionListItem[];
               workspaces?: WorkspaceSummary[];
             }
           | undefined;
         if (data?.session) {
-          // resume / new_session: 清空重绘 (R7-2); usage 从持久化恢复 (重启后不归零)
+          // resume / new_session: 清空重绘 (R7-2); usage/lastInput 从持久化恢复 (重启后不归零)
           return {
             ...state,
             messages: data.session.messages,
             sessionTitle: data.session.title,
             sessionFile: data.session.sessionFile,
             usage: data.session.usage ?? state.usage,
+            lastInput: data.session.lastInput ?? state.lastInput,
             cards: {},
             thinkingMap: {},
             streamingId: null,
