@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu } from "electron";
 import path from "node:path";
 import fs from "node:fs";
 import os from "node:os";
@@ -25,6 +25,9 @@ function saveSettings(s: KiSettings): void {
   fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
   fs.writeFileSync(settingsFile(), JSON.stringify(s, null, 2), "utf8");
 }
+
+// 移除原生菜单栏 (File/Edit/View...), 桌面工具不需要通用窗口操作
+Menu.setApplicationMenu(null);
 
 let win: BrowserWindow | null = null;
 let workspace: string | null = loadSettings().workspace ?? null;
@@ -59,6 +62,13 @@ function createWindow(): void {
   });
   win.on("closed", () => {
     win = null;
+  });
+
+  // 菜单移除后 devtools 快捷键也没了 — 保留 F12 开关 (开发用)
+  win.webContents.on("before-input-event", (_e, input) => {
+    if (input.type === "keyDown" && input.key === "F12") {
+      win?.webContents.toggleDevTools();
+    }
   });
 
   // electron-vite dev 注入渲染进程开发服务器地址
