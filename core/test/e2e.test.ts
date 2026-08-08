@@ -17,12 +17,18 @@ interface WireMessage {
   [key: string]: unknown;
 }
 
-function spawnKernel(workspace: string): ChildProcess {
+function spawnKernel(workspace: string, sessionsDir?: string): ChildProcess {
   return spawn(
     process.execPath,
     ["--import", "tsx", KERNEL, "--mode", "rpc", "--workspace", workspace],
     {
-      env: { ...process.env, KI_PROVIDER: "fake", ANTHROPIC_API_KEY: "test-key" },
+      env: {
+        ...process.env,
+        KI_PROVIDER: "fake",
+        ANTHROPIC_API_KEY: "test-key",
+        // 测试隔离: 不污染真实 ~/.ki/sessions
+        ...(sessionsDir ? { KI_SESSIONS_DIR: sessionsDir } : {}),
+      },
       stdio: ["pipe", "pipe", "pipe"],
     },
   );
@@ -80,7 +86,7 @@ const send = (kernel: ChildProcess, msg: unknown): void => {
 test("E2E: 空工作空间 new_session 不产生双会话 (自动清理启动时空会话)", async () => {
   const dir = makeTempDir();
   try {
-    const kernel = spawnKernel(dir);
+    const kernel = spawnKernel(dir, path.join(dir, "sessions"));
     await collectUntil(kernel, (m) => m.type === "hello");
     send(kernel, { type: "hello_ack", version: "1.0" });
     send(kernel, { id: "r1", type: "new_session" });
@@ -102,7 +108,7 @@ test("E2E: 子进程 RPC 全链路 + 懒创建会话 + resume 同一会话", asy
   const dir = makeTempDir();
   try {
     // ---- 第一次启动 (空工作空间: 不自动建会话) ----
-    const kernel = spawnKernel(dir);
+    const kernel = spawnKernel(dir, path.join(dir, "sessions"));
     const hello = await collectUntil(kernel, (m) => m.type === "hello");
     assert.equal(hello[0]!.version, "1.0");
     assert.equal(hello[0]!.sessionFile, "", "空工作空间不应自动创建会话");
@@ -140,7 +146,7 @@ test("E2E: 子进程 RPC 全链路 + 懒创建会话 + resume 同一会话", asy
     await waitExit(kernel);
 
     // ---- 第二次启动: 应恢复同一会话文件 (R5-3) ----
-    const kernel2 = spawnKernel(dir);
+    const kernel2 = spawnKernel(dir, path.join(dir, "sessions"));
     const hello2 = await collectUntil(kernel2, (m) => m.type === "hello");
     assert.equal(hello2[0]!.sessionFile, sessionFile);
     kernel2.stdin!.end();

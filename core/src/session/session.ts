@@ -191,14 +191,21 @@ export interface SessionSummary {
   updated: number;
 }
 
+/** 会话存储根目录: 默认 ~/.ki/sessions, 可用 KI_SESSIONS_DIR 覆盖 (测试隔离) */
+export function sessionsRoot(): string {
+  return process.env.KI_SESSIONS_DIR
+    ? path.resolve(process.env.KI_SESSIONS_DIR)
+    : path.join(os.homedir(), ".ki", "sessions");
+}
+
 export class SessionManager {
   constructor(private readonly dir: string) {}
 
-  /** 会话目录: ~/.ki/sessions/<workspace-hash> (不污染用户项目); 写入 .workspace 标记便于反向查找 */
+  /** 会话目录: <root>/<workspace-hash> (不污染用户项目); 写入 .workspace 标记便于反向查找 */
   static forWorkspace(workspace: string): SessionManager {
     const resolved = path.resolve(workspace);
     const hash = crypto.createHash("sha1").update(resolved).digest("hex").slice(0, 8);
-    const dir = path.join(os.homedir(), ".ki", "sessions", hash);
+    const dir = path.join(sessionsRoot(), hash);
     fs.mkdirSync(dir, { recursive: true });
     const marker = path.join(dir, ".workspace");
     if (!fs.existsSync(marker) || fs.readFileSync(marker, "utf8").trim() !== resolved) {
@@ -270,7 +277,7 @@ export class SessionManager {
 
 /** 按 .workspace 标记定位工作空间目录 (防误删: 只匹配标记一致的目录) */
 export function findWorkspaceDir(workspace: string, baseDir?: string): string | null {
-  const root = baseDir ?? path.join(os.homedir(), ".ki", "sessions");
+  const root = baseDir ?? sessionsRoot();
   const target = path.resolve(workspace);
   if (!fs.existsSync(root)) return null;
   for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
@@ -290,7 +297,7 @@ export function findWorkspaceDir(workspace: string, baseDir?: string): string | 
 
 /** 全部历史工作空间 + 各自会话 (侧边栏树, 按最近会话时间倒序) */
 export function listAllWorkspaces(baseDir?: string): WorkspaceSummary[] {
-  const root = baseDir ?? path.join(os.homedir(), ".ki", "sessions");
+  const root = baseDir ?? sessionsRoot();
   if (!fs.existsSync(root)) return [];
   const out: WorkspaceSummary[] = [];
   for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
