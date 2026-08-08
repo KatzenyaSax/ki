@@ -98,15 +98,14 @@ test("E2E: 空工作空间 new_session 不产生双会话 (自动清理启动时
   }
 });
 
-test("E2E: 子进程 RPC 全链路 + resume 同一会话", async () => {
+test("E2E: 子进程 RPC 全链路 + 懒创建会话 + resume 同一会话", async () => {
   const dir = makeTempDir();
   try {
-    // ---- 第一次启动 ----
+    // ---- 第一次启动 (空工作空间: 不自动建会话) ----
     const kernel = spawnKernel(dir);
     const hello = await collectUntil(kernel, (m) => m.type === "hello");
     assert.equal(hello[0]!.version, "1.0");
-    const sessionFile = hello[0]!.sessionFile as string;
-    assert.ok(sessionFile.endsWith(".jsonl"));
+    assert.equal(hello[0]!.sessionFile, "", "空工作空间不应自动创建会话");
 
     send(kernel, { type: "hello_ack", version: "1.0" });
     send(kernel, { id: "r1", type: "prompt", text: "看看目录" });
@@ -128,6 +127,14 @@ test("E2E: 子进程 RPC 全链路 + resume 同一会话", async () => {
     assert.equal(untilDone.filter((m) => m.type === "error").length, 0);
     const resp = untilDone.find((m) => m.id === "r1");
     assert.ok(resp && resp.ok === true);
+
+    // prompt 懒创建了会话 → 工作空间应有 1 个会话
+    send(kernel, { id: "r2", type: "list_workspaces" });
+    const wsLines = await collectUntil(kernel, (m) => m.type === "response" && m.id === "r2");
+    const wsResp = wsLines.find((m) => m.id === "r2") as { data?: { workspaces?: { sessions: unknown[] }[] } };
+    assert.equal(wsResp.data?.workspaces?.[0]?.sessions.length, 1);
+    const sessionFile = wsResp.data!.workspaces![0]!.sessions[0]!.sessionFile as string;
+    assert.ok(sessionFile.endsWith(".jsonl"));
 
     kernel.stdin!.end();
     await waitExit(kernel);

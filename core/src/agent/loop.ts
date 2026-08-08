@@ -31,7 +31,7 @@ export interface AgentLoopOptions {
   provider: Provider;
   tools: Tool[];
   gate: PermissionGate;
-  session: Session;
+  session: Session | null;
   contextFilesContent: string; // AGENTS.md 拼接结果
   emit: (event: AgentEvent) => void;
   contextWindow?: number;
@@ -60,7 +60,13 @@ export class AgentLoop {
     return this.busy;
   }
 
-  get session(): Session {
+  get session(): Session | null {
+    return this.opts.session;
+  }
+
+  /** 内部统一取会话 (runTurn 已保证非空) */
+  get #session(): Session {
+    if (!this.opts.session) throw new Error("no session");
     return this.opts.session;
   }
 
@@ -97,15 +103,16 @@ export class AgentLoop {
 
   async runTurn(userText: string): Promise<void> {
     if (this.busy) throw new Error("agent busy");
+    if (!this.opts.session) throw new Error("no session"); // RPC 层保证: prompt 前已建会话
     this.busy = true;
     this.abort = new AbortController();
     const turnId = newId();
     const userMessageId = newId();
 
     this.emit({ type: "agent_start", turnId, userMessageId });
-    this.session.appendUser(userText, userMessageId);
-    if (this.session.title === "新会话") {
-      this.session.setTitle(userText.replace(/\s+/g, " ").slice(0, 40));
+    this.#session.appendUser(userText, userMessageId);
+    if (this.#session.title === "新会话") {
+      this.#session.setTitle(userText.replace(/\s+/g, " ").slice(0, 40));
     }
     this.#emitSessionInfo();
 
@@ -171,7 +178,7 @@ export class AgentLoop {
         if (isAbortError(err)) {
           // R2-3: 中断 — 已生成部分保留并标记"已中断"
           if (partialText.trim()) {
-            this.session.appendAssistant(assistantMessageId, partialText, [], true);
+            this.#session.appendAssistant(assistantMessageId, partialText, [], true);
           }
           this.emit({ type: "interrupted", turnId, partialMessage: partialText || undefined });
           return;
@@ -185,14 +192,14 @@ export class AgentLoop {
       if (toolUses.length === 0) {
         // 主终止条件: 模型不再调用工具
         if (partialText.trim()) {
-          this.session.appendAssistant(assistantMessageId, partialText, []);
+          this.#session.appendAssistant(assistantMessageId, partialText, []);
         }
         this.emit({ type: "agent_done", turnId, usage: this.usage });
         return;
       }
 
       // 顺序执行工具 (R2-1)
-      this.session.appendAssistant(
+      this.#session.appendAssistant(
         assistantMessageId,
         partialText,
         toolUses.map((tu) => ({
@@ -232,7 +239,7 @@ export class AgentLoop {
         summary,
       });
       this.emit({ type: "tool_status", turnId, toolCallId: tu.id, status: "failed", error: "未知工具" });
-      this.session.appendToolResult(tu.id, `未知工具: ${tu.name}`, { isError: true });
+      this.#session.appendToolResult(tu.id, `未知工具: ${tu.name}`, { isError: true });
       return;
     }
 
@@ -251,7 +258,7 @@ export class AgentLoop {
     if (decision === "reject") {
       // R4-1: 拒绝不当作错误 (不触发重试)
       this.emit({ type: "tool_status", turnId, toolCallId: tu.id, status: "rejected" });
-      this.session.appendToolResult(tu.id, "用户拒绝了该操作", { rejected: true });
+      this.#session.appendToolResult(tu.id, "用户拒绝了该操作", { rejected: true });
       return;
     }
 
@@ -274,7 +281,7 @@ export class AgentLoop {
         content: result.content,
         truncated: result.truncated,
       });
-      this.session.appendToolResult(tu.id, result.content, {
+      this.#session.appendToolResult(tu.id, result.content, {
         truncated: result.truncated,
         isError: result.isError,
       });
@@ -282,7 +289,7 @@ export class AgentLoop {
       const message = err instanceof Error ? err.message : String(err);
       this.emit({ type: "tool_status", turnId, toolCallId: tu.id, status: "failed", error: message });
       this.emit({ type: "tool_result", turnId, toolCallId: tu.id, content: message });
-      this.session.appendToolResult(tu.id, message, { isError: true });
+      this.#session.appendToolResult(tu.id, message, { isError: true });
     }
   }
 
@@ -325,7 +332,7 @@ export class AgentLoop {
   /** 会话语义视图 → Provider 消息 (assistant 的 tool_use 后紧跟 tool_result 的 user 消息) */
   #toProviderMessages(): ProviderMessage[] {
     const out: ProviderMessage[] = [];
-    for (const msg of this.session.getMessages()) {
+    for (const msg of this.#session.getMessages()) {
       if (msg.role === "user") {
         out.push({ role: "user", content: [{ type: "text", text: msg.text }] });
         continue;
@@ -378,7 +385,8 @@ export class AgentLoop {
   }
 
   #emitSessionInfo(): void {
-    const info: SessionInfo = this.session.toInfo();
+    if (!this.opts.session) return;
+    const info: SessionInfo = this.opts.session.toInfo();
     this.emit({
       type: "session_info",
       sessionId: info.id,
@@ -429,7 +437,7 @@ export class AgentLoop {
     this.compactedThisTurn = true;
     this.emit({ type: "compaction", state: "started" });
 
-    const messages = this.session.getMessages();
+    const messages = this.#session.getMessages();
     let keep: typeof messages = [];
     for (let i = messages.length - 1; i >= 0; i--) {
       keep = [messages[i]!, ...keep];
@@ -450,7 +458,7 @@ export class AgentLoop {
   }
 
   #estimateTokens(): number {
-    return this.#estimateMessages(this.session.getMessages());
+    return this.#estimateMessages(this.#session.getMessages());
   }
 
   #estimateMessages(

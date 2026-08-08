@@ -93,7 +93,7 @@ async function main(): Promise<void> {
       ? new FakeProvider(FAKE_SCENARIOS.lsThenReply!)
       : new AnthropicProvider({ apiKey: args.apiKey, baseURL: args.baseUrl });
   const sessionManager = SessionManager.forWorkspace(workspace);
-  const session = sessionManager.open(); // 缺省恢复最近会话 (R5-3)
+  const session = sessionManager.openLatest(); // 无会话时为 null (前端引导创建, 不自动建)
   const contextFiles = loadContextFiles(workspace);
 
   const emit = (event: import("@ki/shared").AgentEvent): void => {
@@ -127,7 +127,7 @@ async function main(): Promise<void> {
 
   server.start();
   process.stderr.write(
-    `ki-kernel ready: workspace=${workspace} model=${args.model} thinking=${args.thinking} contextWindow=${contextWindow} session=${session.sessionFile}\n`,
+    `ki-kernel ready: workspace=${workspace} model=${args.model} thinking=${args.thinking} contextWindow=${contextWindow} session=${session?.sessionFile ?? "(无, 懒创建)"}\n`,
   );
 }
 

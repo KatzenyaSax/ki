@@ -242,7 +242,8 @@ export class SessionManager {
     return s;
   }
 
-  open(file?: string): Session {
+  /** 打开指定/最近会话; 无任何会话时返回 null (不自动创建 — 由前端引导创建) */
+  openLatest(file?: string): Session | null {
     if (file) return Session.open(file);
     // 优先 .latest 索引 (R5-3: 崩溃后恢复最近会话)
     if (fs.existsSync(this.latestFile)) {
@@ -251,7 +252,12 @@ export class SessionManager {
     }
     const top = this.list()[0];
     if (top) return Session.open(top.sessionFile);
-    return this.create();
+    return null;
+  }
+
+  /** 兼容: 无会话时自动创建 (仅测试/工具用) */
+  open(file?: string): Session {
+    return this.openLatest(file) ?? this.create();
   }
 
   delete(file: string): void {

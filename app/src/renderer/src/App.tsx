@@ -3,6 +3,7 @@ import { Onboarding } from "./components/Onboarding.js";
 import { Sidebar } from "./components/Sidebar.js";
 import { ChatView } from "./components/ChatView.js";
 import { SettingsPage } from "./components/SettingsPage.js";
+import { EmptyGuide } from "./components/EmptyGuide.js";
 
 export function App() {
   const app = useKiApp();
@@ -17,10 +18,13 @@ export function App() {
     );
   }
 
+  // 无任何会话 → 引导页 (不自动建会话)
+  const main = state.showSettings ? <SettingsPage app={app} /> : state.sessionFile ? <ChatView app={app} /> : <EmptyGuide app={app} />;
+
   return (
     <div className="app">
       <Sidebar app={app} />
-      {state.showSettings ? <SettingsPage app={app} /> : <ChatView app={app} />}
+      {main}
     </div>
   );
 }

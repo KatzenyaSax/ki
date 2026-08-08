@@ -36,8 +36,8 @@ export interface RpcServerDeps {
   workspace: string;
   loop: AgentLoop;
   sessionManager: SessionManager;
-  /** 当前会话 (loop 内部持有同一实例, 通过 loop.setSession 切换) */
-  getSession: () => Session;
+  /** 当前会话 (可能为 null: 无会话时不自动创建, 由前端引导) */
+  getSession: () => Session | null;
   emit: (event: AgentEvent) => void;
   contextWindow: number;
 }
@@ -52,7 +52,7 @@ export class RpcServer {
       type: "hello",
       version: PROTOCOL_VERSION,
       cwd: this.deps.workspace,
-      sessionFile: this.deps.getSession().sessionFile,
+      sessionFile: this.deps.getSession()?.sessionFile ?? "",
       capabilities: ["confirm", "compaction", "auto_approve", "thinking"],
       contextWindow: this.deps.contextWindow,
     });
@@ -99,6 +99,8 @@ export class RpcServer {
           respond({ queued: true });
           return;
         }
+        // 懒创建会话: 无会话时首个 prompt 自动建 (正常 UI 流程由前端引导创建)
+        this.#ensureSession();
         respond({ queued: false });
         await this.deps.loop.runTurn(text);
         this.#drainQueue();
@@ -132,20 +134,25 @@ export class RpcServer {
         return;
       }
       case "new_session": {
-        // Bug 1: 内核启动时对空工作空间会自动创建一个空会话;
+        // Bug 1 修复: 内核启动时对空工作空间会自动创建一个空会话;
         // 用户点"新会话"时如果旧会话是空的 (无任何消息), 顺手删掉, 避免双会话
         const old = this.deps.getSession();
-        const oldEmpty = old.getMessages().length === 0;
+        const oldEmpty = old === null || old.getMessages().length === 0;
         const session = this.deps.sessionManager.create();
         this.deps.loop.setSession(session);
-        if (oldEmpty) this.deps.sessionManager.delete(old.sessionFile);
+        if (old !== null && oldEmpty) this.deps.sessionManager.delete(old.sessionFile);
         respond({ session: session.toInfo() });
         this.deps.emit({ type: "session_info", sessionId: session.sessionId, title: session.title, sessionFile: session.sessionFile });
         return;
       }
       case "resume": {
         const { sessionFile } = msg as { sessionFile?: string };
-        const session = this.deps.sessionManager.open(sessionFile);
+        const session = this.deps.sessionManager.openLatest(sessionFile);
+        if (!session) {
+          // 无会话: 返回空会话信息, 前端显示引导页
+          respond({ session: { id: "", title: "", sessionFile: "", messages: [] } });
+          return;
+        }
         this.deps.loop.setSession(session);
         const info: SessionInfo = session.toInfo();
         respond({ session: info });
@@ -188,7 +195,17 @@ export class RpcServer {
   #drainQueue(): void {
     const next = this.pendingPrompts.shift();
     if (next !== undefined) {
+      this.#ensureSession();
       this.deps.loop.runTurn(next).then(() => this.#drainQueue());
+    }
+  }
+
+  /** 懒创建: 无会话时建一个 (首个 prompt / 排队消息) */
+  #ensureSession(): void {
+    if (!this.deps.getSession()) {
+      const session = this.deps.sessionManager.create();
+      this.deps.loop.setSession(session);
+      this.deps.emit({ type: "session_info", sessionId: session.sessionId, title: session.title, sessionFile: session.sessionFile });
     }
   }
 }
