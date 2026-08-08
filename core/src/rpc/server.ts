@@ -78,8 +78,6 @@ export class RpcServer {
       return;
     }
     const { id, type } = msg as { id?: string; type: string };
-    // TEMP-DEBUG: 记录收到的请求
-    process.stderr.write(`[rpc-in] ${type} ${JSON.stringify(msg).slice(0, 120)}\n`);
 
     const respond = (data?: unknown) => {
       if (id) this.send({ id, type: "response", ok: true, data });
