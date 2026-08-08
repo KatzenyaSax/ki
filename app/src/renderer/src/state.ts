@@ -216,7 +216,13 @@ export function reducer(state: UiState, action: Action): UiState {
     case "response": {
       const msg = action.msg;
       if (msg.ok) {
-        const data = msg.data as { session?: { messages: SessionMessage[]; title: string; sessionFile: string }; sessions?: SessionListItem[] } | undefined;
+        const data = msg.data as
+          | {
+              session?: { messages: SessionMessage[]; title: string; sessionFile: string };
+              sessions?: SessionListItem[];
+              workspaces?: WorkspaceSummary[];
+            }
+          | undefined;
         if (data?.session) {
           // resume / new_session: 清空重绘 (R7-2)
           return {
@@ -230,6 +236,7 @@ export function reducer(state: UiState, action: Action): UiState {
           };
         }
         if (data?.sessions) return { ...state, sessions: data.sessions };
+        if (data?.workspaces) return { ...state, workspaces: data.workspaces };
         return state;
       }
       return { ...state, notices: [...state.notices, notice("error", `请求失败: ${msg.error.message}`)] };
