@@ -167,6 +167,32 @@ function ConfirmDialog({ app }: { app: KiApp }) {
   );
 }
 
+// ============ agent 状态提示条 (交互区与输入框之间) ============
+
+const PHASE_LABEL: Record<string, string> = {
+  planning: "正在计划",
+  thinking: "正在思考",
+  output: "正在输出",
+  tool: "正在执行工具",
+  done: "输出完成",
+};
+
+function AgentStatusBar({ state }: { state: { agentPhase: string; toolLabel: string } }) {
+  const label = PHASE_LABEL[state.agentPhase];
+  if (!label) return null; // idle 不显示
+  const spinning = state.agentPhase !== "done";
+  return (
+    <div className="agent-status">
+      {spinning ? <span className="spinner" /> : <span className="status-ok">✓</span>}
+      <span>
+        {label}
+        {state.agentPhase === "tool" && state.toolLabel ? `：${state.toolLabel}` : ""}
+        {state.agentPhase === "done" ? "" : "…"}
+      </span>
+    </div>
+  );
+}
+
 // ============ 输入框 ============
 
 const THINKING_OPTIONS: { level: "off" | "low" | "medium" | "high" | "max"; label: string }[] = [
@@ -379,6 +405,8 @@ export function ChatView({ app }: { app: KiApp }) {
           ),
         )}
       </div>
+
+      <AgentStatusBar state={state} />
 
       <Composer app={app} />
       <ConfirmDialog app={app} />

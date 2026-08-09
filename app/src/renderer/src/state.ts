@@ -72,6 +72,10 @@ export interface UiState {
   planMap: Record<string, { text: string; done: boolean }>;
   /** 计划模式 (v2-④) */
   planningMode: PlanningMode;
+  /** agent 当前阶段 (状态提示条): idle/planning/thinking/output/tool/done */
+  agentPhase: "idle" | "planning" | "thinking" | "output" | "tool" | "done";
+  /** 最近工具动作 (tool 状态时显示) */
+  toolLabel: string;
   /** 全部历史工作空间 + 会话 (侧边栏树) */
   workspaces: WorkspaceSummary[];
   /** 切换工作空间后待恢复的会话文件; "new" = 开新会话 */
@@ -104,6 +108,8 @@ const initialState: UiState = {
   model: DEFAULT_MODEL,
   thinking: DEFAULT_THINKING,
   planningMode: "auto",
+  agentPhase: "idle",
+  toolLabel: "",
   thinkingMap: {},
   workspaces: [],
   pendingResume: null,
@@ -150,7 +156,7 @@ export function reducer(state: UiState, action: Action): UiState {
       const e = action.event;
       switch (e.type) {
         case "agent_start":
-          return { ...state, busy: true, notices: state.notices.filter((n) => n.kind !== "error") };
+          return { ...state, busy: true, agentPhase: "idle", toolLabel: "", notices: state.notices.filter((n) => n.kind !== "error") };
         case "message_delta": {
           const messages = [...state.messages];
           let msg = messages.find((m) => m.id === e.messageId);
@@ -161,15 +167,15 @@ export function reducer(state: UiState, action: Action): UiState {
           if (msg.role === "assistant") msg = { ...msg, text: msg.text + e.delta };
           const idx = messages.findIndex((m) => m.id === e.messageId);
           messages[idx] = msg!;
-          return { ...state, messages, streamingId: e.messageId };
+          return { ...state, messages, streamingId: e.messageId, agentPhase: "output" };
         }
         case "thinking_delta": {
           const prev = state.thinkingMap[e.messageId] ?? { text: "", done: false };
-          return { ...state, thinkingMap: { ...state.thinkingMap, [e.messageId]: { text: prev.text + e.delta, done: false } } };
+          return { ...state, thinkingMap: { ...state.thinkingMap, [e.messageId]: { text: prev.text + e.delta, done: false } }, agentPhase: "thinking" };
         }
         case "plan_delta": {
           const prev = state.planMap[e.messageId] ?? { text: "", done: false };
-          return { ...state, planMap: { ...state.planMap, [e.messageId]: { text: prev.text + e.delta, done: false } } };
+          return { ...state, planMap: { ...state.planMap, [e.messageId]: { text: prev.text + e.delta, done: false } }, agentPhase: "planning" };
         }
         case "plan_complete": {
           return { ...state, planMap: { ...state.planMap, [e.messageId]: { text: e.plan, done: true } } };
@@ -190,7 +196,7 @@ export function reducer(state: UiState, action: Action): UiState {
             params: e.params,
             status: "queued",
           };
-          return { ...state, cards };
+          return { ...state, cards, toolLabel: e.summary };
         }
         case "tool_status": {
           const card = state.cards[e.toolCallId];
@@ -199,7 +205,7 @@ export function reducer(state: UiState, action: Action): UiState {
             ...state.cards,
             [e.toolCallId]: { ...card, status: e.status, error: e.error ?? card.error },
           };
-          return { ...state, cards };
+          return { ...state, cards, agentPhase: e.status === "running" ? "tool" : state.agentPhase };
         }
         case "tool_result": {
           const card = state.cards[e.toolCallId];
@@ -216,14 +222,14 @@ export function reducer(state: UiState, action: Action): UiState {
         case "auto_approve":
           return { ...state, autoApprove: e.on };
         case "agent_done":
-          return { ...state, busy: false, streamingId: null };
+          return { ...state, busy: false, streamingId: null, agentPhase: "done" };
         case "interrupted": {
           const notices = [...state.notices, notice("warn", "已中断" + (e.partialMessage ? " — 保留了部分回复" : ""))];
-          return { ...state, busy: false, streamingId: null, notices };
+          return { ...state, busy: false, streamingId: null, notices, agentPhase: "done" };
         }
         case "error": {
           const text = e.retryable ? `${e.message} (可重试)` : e.message;
-          return { ...state, notices: [...state.notices, notice("error", text)] };
+          return { ...state, notices: [...state.notices, notice("error", text)], agentPhase: "done" };
         }
         case "compaction": {
           if (e.state === "started") {
