@@ -73,7 +73,7 @@ export interface UiState {
   /** 计划模式 (v2-④) */
   planningMode: PlanningMode;
   /** agent 当前阶段 (状态提示条): idle/planning/thinking/output/tool/done */
-  agentPhase: "idle" | "planning" | "thinking" | "output" | "tool" | "done";
+  agentPhase: "idle" | "planning" | "thinking" | "output" | "tool" | "done" | "error";
   /** 最近工具动作 (tool 状态时显示) */
   toolLabel: string;
   /** 全部历史工作空间 + 会话 (侧边栏树) */
@@ -229,7 +229,7 @@ export function reducer(state: UiState, action: Action): UiState {
         }
         case "error": {
           const text = e.retryable ? `${e.message} (可重试)` : e.message;
-          return { ...state, notices: [...state.notices, notice("error", text)], agentPhase: "done" };
+          return { ...state, notices: [...state.notices, notice("error", text)], agentPhase: "error" };
         }
         case "compaction": {
           if (e.state === "started") {

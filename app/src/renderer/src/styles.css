@@ -834,6 +834,10 @@ body {
   background: var(--bg-raised);
 }
 
+.agent-status.error {
+  color: var(--red);
+}
+
 .spinner {
   width: 13px;
   height: 13px;

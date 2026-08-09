@@ -24,6 +24,7 @@ interface Args {
   thinking: ThinkingLevel;
   contextWindow?: number;
   noPlanning?: boolean;
+  planningMode?: string;
 }
 
   /** 按模型目录解析: 显式设置 > 远程目录 > 内置目录 > 默认 (pi 同款机制) */
@@ -62,6 +63,9 @@ function parseArgs(argv: string[]): Args {
       }
       case "--no-planning":
         args.noPlanning = true;
+        break;
+      case "--planning-mode":
+        args.planningMode = next();
         break;
     }
   }
@@ -106,7 +110,7 @@ async function main(): Promise<void> {
     emit,
     thinkingLevel: args.thinking,
     contextWindow: resolveContextWindowWithCatalog(args.model, args.contextWindow),
-    planningMode: args.noPlanning ? "off" : "auto",
+    planningMode: (args.planningMode ?? (args.noPlanning ? "off" : "auto")) as never,
   });
 
   const contextWindow = resolveContextWindowWithCatalog(args.model, args.contextWindow);

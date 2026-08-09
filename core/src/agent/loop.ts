@@ -380,6 +380,8 @@ export class AgentLoop {
       for (const tc of msg.toolCalls) {
         content.push({ type: "tool_use", id: tc.id, name: tc.tool, input: tc.params });
       }
+      // 空消息跳过 (如计划展示消息: text 为空, plan 只在 UI/持久化, LLM 视图由系统提示注入计划)
+      if (content.length === 0) continue;
       out.push({ role: "assistant", content });
       // 该 assistant 消息的所有 tool_result 合并为紧随其后的单条 user 消息 (API 硬性要求)
       const results = msg.toolCalls.filter((tc) => tc.result);

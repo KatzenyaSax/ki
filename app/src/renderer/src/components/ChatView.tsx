@@ -175,19 +175,24 @@ const PHASE_LABEL: Record<string, string> = {
   output: "正在输出",
   tool: "正在执行工具",
   done: "输出完成",
+  error: "出错",
 };
 
 function AgentStatusBar({ state }: { state: { agentPhase: string; toolLabel: string } }) {
   const label = PHASE_LABEL[state.agentPhase];
   if (!label) return null; // idle 不显示
-  const spinning = state.agentPhase !== "done";
+  const spinning = state.agentPhase !== "done" && state.agentPhase !== "error";
   return (
-    <div className="agent-status">
-      {spinning ? <span className="spinner" /> : <span className="status-ok">✓</span>}
+    <div className={`agent-status${state.agentPhase === "error" ? " error" : ""}`}>
+      {spinning ? (
+        <span className="spinner" />
+      ) : (
+        <span className="status-ok">{state.agentPhase === "error" ? "⚠" : "✓"}</span>
+      )}
       <span>
         {label}
         {state.agentPhase === "tool" && state.toolLabel ? `：${state.toolLabel}` : ""}
-        {state.agentPhase === "done" ? "" : "…"}
+        {state.agentPhase === "done" || state.agentPhase === "error" ? "" : "…"}
       </span>
     </div>
   );
