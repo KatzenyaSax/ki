@@ -170,12 +170,21 @@ export function reducer(state: UiState, action: Action): UiState {
           return { ...state, messages, streamingId: e.messageId, agentPhase: "output" };
         }
         case "thinking_delta": {
+          // 流式期间消息可能还不存在 — 先创建占位, 让思考块立即展开渲染
+          const messages = [...state.messages];
+          if (!messages.some((m) => m.id === e.messageId)) {
+            messages.push({ id: e.messageId, role: "assistant", text: "", ts: Date.now(), toolCalls: [] });
+          }
           const prev = state.thinkingMap[e.messageId] ?? { text: "", done: false };
-          return { ...state, thinkingMap: { ...state.thinkingMap, [e.messageId]: { text: prev.text + e.delta, done: false } }, agentPhase: "thinking" };
+          return { ...state, messages, thinkingMap: { ...state.thinkingMap, [e.messageId]: { text: prev.text + e.delta, done: false } }, agentPhase: "thinking" };
         }
         case "plan_delta": {
+          const messages = [...state.messages];
+          if (!messages.some((m) => m.id === e.messageId)) {
+            messages.push({ id: e.messageId, role: "assistant", text: "", ts: Date.now(), toolCalls: [] });
+          }
           const prev = state.planMap[e.messageId] ?? { text: "", done: false };
-          return { ...state, planMap: { ...state.planMap, [e.messageId]: { text: prev.text + e.delta, done: false } }, agentPhase: "planning" };
+          return { ...state, messages, planMap: { ...state.planMap, [e.messageId]: { text: prev.text + e.delta, done: false } }, agentPhase: "planning" };
         }
         case "plan_complete": {
           return { ...state, planMap: { ...state.planMap, [e.messageId]: { text: e.plan, done: true } } };

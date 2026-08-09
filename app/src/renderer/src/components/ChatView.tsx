@@ -73,20 +73,20 @@ function AssistantMessage({ msg, streaming, cards, liveThinking, livePlan }: { m
       <div className="msg-avatar">ki</div>
       <div className="msg-content">
         {msg.interrupted && <div className="msg-interrupted-tag">已中断</div>}
-        {thinking ? (
-          <details className="thinking-block" open={!thinking.done}>
-            <summary>
-              🧠 思考过程{!thinking.done ? "（生成中…）" : ""}
-            </summary>
-            <div className="thinking-content">{thinking.text}</div>
-          </details>
-        ) : null}
         {plan ? (
           <details className="thinking-block plan" open={!plan.done}>
             <summary>
               📋 执行计划{!plan.done ? "（生成中…）" : ""}
             </summary>
             <div className="thinking-content">{plan.text}</div>
+          </details>
+        ) : null}
+        {thinking ? (
+          <details className="thinking-block" open={!thinking.done}>
+            <summary>
+              🧠 思考过程{!thinking.done ? "（生成中…）" : ""}
+            </summary>
+            <div className="thinking-content">{thinking.text}</div>
           </details>
         ) : null}
         {msg.text.trim() ? (
