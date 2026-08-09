@@ -20,7 +20,7 @@ interface WireMessage {
 function spawnKernel(workspace: string, sessionsDir?: string): ChildProcess {
   return spawn(
     process.execPath,
-    ["--import", "tsx", KERNEL, "--mode", "rpc", "--workspace", workspace],
+    ["--import", "tsx", KERNEL, "--mode", "rpc", "--workspace", workspace, "--no-planning"],
     {
       env: {
         ...process.env,

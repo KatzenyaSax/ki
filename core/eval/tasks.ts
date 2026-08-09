@@ -77,17 +77,19 @@ export const TASKS: EvalTask[] = [
   },
   {
     name: "multi-file",
-    description: "跨文件一致性修改",
+    description: "跨文件一致性修改 (两处硬编码)",
     setup: (d) => {
       file(d, "src/config.ts", "export const config = {\n  port: 3000,\n};\n");
-      file(d, "src/server.ts", "import { config } from './config';\n\n// 启动服务\nconsole.log(config.port);\n");
+      // 真实场景: 配置漂移 — server.ts 硬编码了端口 (未引用 config)
+      file(d, "src/server.ts", "// 启动服务\nconsole.log(3000); // 端口\n");
     },
     prompt: "把服务端口从 3000 改为 8080。config 和引用它的地方都要改。",
     assert: (c) => {
       const cfg = path.join(c.dir, "src/config.ts");
       const srv = path.join(c.dir, "src/server.ts");
-      const ok = fs.readFileSync(cfg, "utf8").includes("8080") && fs.readFileSync(srv, "utf8").includes("8080");
-      return { ok, detail: ok ? "两个文件均已更新" : `config=${fs.readFileSync(cfg, "utf8").includes("8080")} server=${fs.readFileSync(srv, "utf8").includes("8080")}` };
+      const cfgOk = fs.readFileSync(cfg, "utf8").includes("8080") && !fs.readFileSync(cfg, "utf8").includes("3000");
+      const srvOk = fs.readFileSync(srv, "utf8").includes("8080") && !fs.readFileSync(srv, "utf8").includes("3000");
+      return { ok: cfgOk && srvOk, detail: `config=${cfgOk} server=${srvOk}` };
     },
   },
   {

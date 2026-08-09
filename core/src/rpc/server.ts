@@ -133,6 +133,12 @@ export class RpcServer {
         respond();
         return;
       }
+      case "plan_confirm": {
+        const { turnId, approved } = msg as { turnId: string; approved: boolean };
+        this.deps.loop.resolvePlan(turnId, approved);
+        respond();
+        return;
+      }
       case "new_session": {
         // Bug 1 修复: 内核启动时对空工作空间会自动创建一个空会话;
         // 用户点"新会话"时如果旧会话是空的 (无任何消息), 顺手删掉, 避免双会话

@@ -1,0 +1,107 @@
+{
+  "date": "2026-08-09T08:33:58.535Z",
+  "model": "deepseek-v4-flash",
+  "results": [
+    {
+      "task": "read-summary",
+      "ok": true,
+      "detail": "回复: 这个项目是用 TypeScript 编写的。",
+      "durationMs": 2493,
+      "inputTokens": 1186,
+      "outputTokens": 75,
+      "cacheRead": 2176,
+      "toolCalls": 1,
+      "error": null
+    },
+    {
+      "task": "grep-find",
+      "ok": true,
+      "detail": "回复: 已完成全部步骤，结论如下：\n\n## 结论\n\n**`double` 函数定义位置：** `src/utils.ts` 第 ",
+      "durationMs": 14262,
+      "inputTokens": 2011,
+      "outputTokens": 424,
+      "cacheRead": 4992,
+      "toolCalls": 3,
+      "error": null
+    },
+    {
+      "task": "write-file",
+      "ok": true,
+      "detail": "内容: \"hello-ki\"",
+      "durationMs": 3162,
+      "inputTokens": 1200,
+      "outputTokens": 110,
+      "cacheRead": 2176,
+      "toolCalls": 1,
+      "error": null
+    },
+    {
+      "task": "edit-file",
+      "ok": true,
+      "detail": "内容: \"line1\\nBAR\\nline3\"",
+      "durationMs": 4873,
+      "inputTokens": 1379,
+      "outputTokens": 263,
+      "cacheRead": 5888,
+      "toolCalls": 3,
+      "error": null
+    },
+    {
+      "task": "multi-file",
+      "ok": true,
+      "detail": "config=true server=true",
+      "durationMs": 12259,
+      "inputTokens": 3893,
+      "outputTokens": 1146,
+      "cacheRead": 12416,
+      "toolCalls": 10,
+      "error": null
+    },
+    {
+      "task": "bash-run",
+      "ok": true,
+      "detail": "回复: 命令已执行，输出结果是 **42**。",
+      "durationMs": 3260,
+      "inputTokens": 1170,
+      "outputTokens": 99,
+      "cacheRead": 2176,
+      "toolCalls": 1,
+      "error": null
+    },
+    {
+      "task": "long-task",
+      "ok": true,
+      "detail": "内容: [\"1\",\"2\",\"3\"]",
+      "durationMs": 9466,
+      "inputTokens": 1883,
+      "outputTokens": 512,
+      "cacheRead": 9344,
+      "toolCalls": 4,
+      "error": null
+    },
+    {
+      "task": "error-recovery",
+      "ok": true,
+      "detail": "回复: 发生了预期中的情况：**读取失败了**。\n\n具体报错信息是：\n\n```\nENOENT: no such file or ; internal错误=0",
+      "durationMs": 3878,
+      "inputTokens": 1178,
+      "outputTokens": 285,
+      "cacheRead": 2176,
+      "toolCalls": 1,
+      "error": null
+    },
+    {
+      "task": "convention-follow",
+      "ok": true,
+      "detail": "report.md 存在",
+      "durationMs": 5921,
+      "inputTokens": 1507,
+      "outputTokens": 400,
+      "cacheRead": 4608,
+      "toolCalls": 2,
+      "error": null
+    }
+  ],
+  "pass": 9,
+  "total": 9
+}

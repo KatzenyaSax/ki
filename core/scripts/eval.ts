@@ -40,7 +40,7 @@ interface RunResult {
   error: string | null;
 }
 
-function runKernelTask(task: EvalTask, settings: Settings): Promise<RunResult> {
+function runKernelTask(task: EvalTask, settings: Settings, planning: boolean): Promise<RunResult> {
   return new Promise((resolve) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ki-eval-"));
     try {
@@ -52,7 +52,7 @@ function runKernelTask(task: EvalTask, settings: Settings): Promise<RunResult> {
 
     const kernel = spawn(
       process.execPath,
-      ["--import", "tsx", KERNEL, "--mode", "rpc", "--workspace", dir, "--api-key", settings.apiKey ?? "", "--base-url", settings.baseUrl ?? "", "--model", settings.model ?? "claude-sonnet-4-5", "--thinking", "off"],
+      ["--import", "tsx", KERNEL, "--mode", "rpc", "--workspace", dir, "--api-key", settings.apiKey ?? "", "--base-url", settings.baseUrl ?? "", "--model", settings.model ?? "claude-sonnet-4-5", "--thinking", "off", ...(planning ? [] : ["--no-planning"])],
       {
         env: { ...process.env, KI_SESSIONS_DIR: path.join(dir, ".ki-sessions"), ANTHROPIC_API_KEY: settings.apiKey ?? "" },
         stdio: ["pipe", "pipe", "pipe"],
@@ -133,6 +133,10 @@ function runKernelTask(task: EvalTask, settings: Settings): Promise<RunResult> {
             // 评估模式: 自动允许 (关注任务完成, 不测权限交互)
             kernel.stdin!.write(JSON.stringify({ id: "c-" + Math.random().toString(36).slice(2), type: "confirm_answer", confirmId: msg.confirmId, decision: "allow_session" }) + "\n");
             break;
+          case "plan_proposed":
+            // 评估模式: 自动确认计划
+            kernel.stdin!.write(JSON.stringify({ id: "p-" + Math.random().toString(36).slice(2), type: "plan_confirm", turnId: msg.turnId, approved: true }) + "\n");
+            break;
           case "message_delta": {
             const mid = String(msg.messageId);
             deltas.set(mid, (deltas.get(mid) ?? "") + String(msg.delta));
@@ -165,19 +169,20 @@ function runKernelTask(task: EvalTask, settings: Settings): Promise<RunResult> {
 }
 
 async function main() {
+  const planning = process.argv.includes("--planning");
   const settings = loadSettings();
   if (!settings.apiKey) {
     console.error("未找到 API key (~/.ki/settings.json 或 KI_API_KEY)");
     process.exit(1);
   }
   console.log(`=== ki v2 评估 ===`);
-  console.log(`模型: ${settings.model ?? "(默认)"} | baseUrl: ${settings.baseUrl ?? "官方"} | 任务数: ${TASKS.length}\n`);
+  console.log(`模型: ${settings.model ?? "(默认)"} | baseUrl: ${settings.baseUrl ?? "官方"} | 任务数: ${TASKS.length} | 计划模式: ${planning ? "开" : "关"}\n`);
 
   const results: RunResult[] = [];
   for (const task of TASKS) {
     const t0 = Date.now();
     process.stdout.write(`▶ ${task.name} (${task.description}) ... `);
-    const r = await runKernelTask(task, settings);
+    const r = await runKernelTask(task, settings, planning);
     r.durationMs = Date.now() - t0;
     results.push(r);
     console.log(`${r.ok ? "✅" : "❌"} ${r.detail} [${(r.durationMs / 1000).toFixed(1)}s, ↑${r.inputTokens} ↓${r.outputTokens} R${r.cacheRead}]`);

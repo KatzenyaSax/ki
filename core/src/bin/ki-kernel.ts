@@ -23,6 +23,7 @@ interface Args {
   baseUrl?: string;
   thinking: ThinkingLevel;
   contextWindow?: number;
+  noPlanning?: boolean;
 }
 
   /** 按模型目录解析: 显式设置 > 远程目录 > 内置目录 > 默认 (pi 同款机制) */
@@ -59,6 +60,9 @@ function parseArgs(argv: string[]): Args {
         if (!Number.isNaN(n)) args.contextWindow = n;
         break;
       }
+      case "--no-planning":
+        args.noPlanning = true;
+        break;
     }
   }
   return args;
@@ -102,6 +106,7 @@ async function main(): Promise<void> {
     emit,
     thinkingLevel: args.thinking,
     contextWindow: resolveContextWindowWithCatalog(args.model, args.contextWindow),
+    planning: !args.noPlanning,
   });
 
   const contextWindow = resolveContextWindowWithCatalog(args.model, args.contextWindow);

@@ -43,6 +43,10 @@ export interface AgentLoopOptions {
   thinkingLevel?: ThinkingLevel;
   /** 摘要模型 (默认 haiku 便宜档; 可配置主模型) */
   summarizerModel?: string;
+  /** 计划模式开关 (默认开启: 每轮先做轻量计划判断) */
+  planning?: boolean;
+  /** 计划模型 (默认主模型; 可配置 haiku 等) */
+  plannerModel?: string;
 }
 
 export class AgentLoop {
@@ -54,6 +58,8 @@ export class AgentLoop {
   private thinkingLevel: ThinkingLevel = "medium";
   private lastInput = 0; // 最近一次调用的输入规模 (当前上下文占用)
   private hasCompacted = false; // 会话级: 已压缩过不再触发 (视图已变小)
+  private pendingPlan: { turnId: string; resolve: (approved: boolean) => void } | null = null;
+  private planText: string | null = null; // 已确认计划 (注入系统提示)
 
   constructor(private readonly opts: AgentLoopOptions) {
     this.thinkingLevel = opts.thinkingLevel ?? "medium";
@@ -79,13 +85,18 @@ export class AgentLoop {
     this.usage = session.getUsage();
     this.compactedThisTurn = false;
     this.hasCompacted = session.getSummary() !== null; // 重启后摘要视图已恢复 → 不再触发
+    this.planText = null;
   }
 
-  /** R2-3: 用户中断 — 中止 LLM 请求, 杀 bash 子进程; 挂起的确认等同拒绝 (R4-1) */
+  /** R2-3: 用户中断 — 中止 LLM 请求, 杀 bash 子进程; 挂起的确认/计划等同拒绝 (R4-1) */
   interrupt(): void {
     this.abort.abort();
     for (const resolve of this.pendingConfirms.values()) resolve("reject");
     this.pendingConfirms.clear();
+    if (this.pendingPlan) {
+      this.pendingPlan.resolve(false);
+      this.pendingPlan = null;
+    }
   }
 
   /** R4-1: 确认应答 (由 RPC 层调用) */
@@ -103,6 +114,14 @@ export class AgentLoop {
   /** 思考级别: 影响下一次生成的 thinking 预算 */
   setThinking(level: ThinkingLevel): void {
     this.thinkingLevel = level;
+  }
+
+  /** 计划确认 (由 RPC 层调用); 拒绝 = 终止本轮 */
+  resolvePlan(turnId: string, approved: boolean): void {
+    if (this.pendingPlan?.turnId === turnId) {
+      this.pendingPlan.resolve(approved);
+      this.pendingPlan = null;
+    }
   }
 
   /** 上下文窗口 (模型目录网络刷新后更新) */
@@ -125,6 +144,12 @@ export class AgentLoop {
       this.#session.setTitle(userText.replace(/\s+/g, " ").slice(0, 40));
     }
     this.#emitSessionInfo();
+
+    // 计划模式: 复杂任务先出计划并等待确认 (v2-④)
+    if (this.opts.planning ?? true) {
+      const plan = await this.#maybePlan(userText, turnId);
+      if (!plan) return; // 计划被拒绝 → 本轮终止 (已 emit interrupted)
+    }
 
     try {
       await this.#loop(turnId);
@@ -381,12 +406,66 @@ export class AgentLoop {
     return out;
   }
 
+  // ---- 计划模式 (v2-④): 轻量计划调用 → 确认 → 注入执行 ----
+
+  /** 返回 true = 继续执行; false = 计划被拒, 本轮终止 */
+  async #maybePlan(userText: string, turnId: string): Promise<boolean> {
+    let plan: string | null = null;
+    try {
+      plan = await this.#generatePlan(userText);
+    } catch {
+      plan = null; // 计划调用失败不阻塞任务
+    }
+    if (!plan) return true; // 无需计划
+
+    // 等待用户确认 (无限挂起, 中断=拒绝)
+    const approved = await new Promise<boolean>((resolve) => {
+      this.pendingPlan = { turnId, resolve };
+      this.emit({ type: "plan_proposed", turnId, plan });
+    });
+    if (!approved) {
+      this.emit({ type: "interrupted", turnId, partialMessage: `计划被拒绝: ${plan.slice(0, 60)}…` });
+      return false;
+    }
+    // 确认: 计划作为 assistant 消息落盘 (resume 后仍在上下文) + 注入系统提示
+    this.#session.appendAssistant(newId(), `[计划]\n${plan}`, []);
+    this.planText = plan;
+    return true;
+  }
+
+  /** 计划调用: 判断任务是否需要计划, 需要则输出分步计划 (thinking off, 轻量) */
+  async #generatePlan(userText: string): Promise<string | null> {
+    const system =
+      "你是任务规划器。判断用户的请求是否需要分步执行（涉及多个文件、多步骤、或需要先探查再动手的任务）。" +
+      "如果需要：输出分步计划，每行一步，标注涉及的文件路径。" +
+      "如果任务很简单（单文件读取、简短问答、单一操作）：只输出四个字：无需计划。";
+    let text = "";
+    const req: StreamRequest = {
+      system,
+      messages: [{ role: "user", content: [{ type: "text", text: `工作目录: ${this.opts.workspace}\n\n任务: ${userText}` }] }],
+      tools: [],
+      model: this.opts.plannerModel ?? this.opts.model,
+      signal: this.abort.signal,
+      thinking: { enabled: false, budget: 0 },
+    };
+    for await (const ev of this.#streamWithRetry(req)) {
+      if (ev.type === "text") text += ev.delta;
+    }
+    const trimmed = text.trim();
+    if (!trimmed || trimmed.includes("无需计划")) return null;
+    return trimmed;
+  }
+
   #buildSystemPrompt(): string {
     // 工具一行式描述 (pi 风格 promptSnippet)
     const toolLines = this.opts.tools.map((t) => `- ${t.name}: ${t.snippet}`).join("\n");
     // 上下文文件: XML 包裹 (path 标注, pi 风格 project_instructions)
     const contextFiles = this.opts.contextFilesContent.trim()
       ? `\n\n<project_context>\n${this.opts.contextFilesContent.trim()}\n</project_context>`
+      : "";
+    // 已确认计划: 严格按步骤执行
+    const planSection = this.planText
+      ? `\n\n[已确认计划 — 严格按步骤执行, 不要跳过或合并步骤, 每完成一步核对下一步]\n${this.planText}`
       : "";
     return [
       "You are an expert coding assistant running inside ki, a desktop coding agent.",
@@ -407,6 +486,7 @@ export class AgentLoop {
       "- Follow the user's language; summarize what you did when the task is done.",
       "- Only operate on files inside the working directory.",
       contextFiles,
+      planSection,
       "",
       `Current working directory: ${this.opts.workspace.replace(/\\/g, "/")}`,
     ].join("\n");

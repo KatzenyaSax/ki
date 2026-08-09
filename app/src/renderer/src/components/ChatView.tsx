@@ -158,6 +158,33 @@ function ConfirmDialog({ app }: { app: KiApp }) {
   );
 }
 
+// ============ 计划确认卡片 (v2-④) ============
+
+function PlanDialog({ app }: { app: KiApp }) {
+  const { state, confirmPlan } = app;
+  const pending = state.pendingPlan;
+  if (!pending) return null;
+  return (
+    <div className="dialog-backdrop">
+      <div className="dialog">
+        <div className="dialog-title">📋 AI 的执行计划</div>
+        <div className="dialog-body">
+          <p className="dialog-summary">AI 打算按以下步骤完成任务，确认后开始执行：</p>
+          <pre className="plan-text">{pending.plan}</pre>
+        </div>
+        <div className="dialog-actions">
+          <button className="btn danger" onClick={() => confirmPlan(pending.turnId, false)}>
+            拒绝，不要执行
+          </button>
+          <button className="btn primary" onClick={() => confirmPlan(pending.turnId, true)}>
+            确认，开始执行
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ============ 输入框 ============
 
 const THINKING_OPTIONS: { level: "off" | "low" | "medium" | "high" | "max"; label: string }[] = [
@@ -355,6 +382,7 @@ export function ChatView({ app }: { app: KiApp }) {
 
       <Composer app={app} />
       <ConfirmDialog app={app} />
+      <PlanDialog app={app} />
     </main>
   );
 }

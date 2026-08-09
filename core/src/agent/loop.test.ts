@@ -37,6 +37,7 @@ function makeLoop(
     contextFilesContent: "",
     // 注意: 必须用包装函数, 让 waitFor 的 push 替换在调用时生效
     emit: (e) => events.push(e),
+    planning: false, // 计划模式默认关闭 (专项测试单独开启), 保持现有场景简单
     ...opts,
   });
   return { loop, events, session, dir, provider: provider as FakeProvider };
@@ -232,6 +233,72 @@ test("loop: 思考过程增量 → thinking_delta 事件", async () => {
     assert.equal(deltas[0]!.delta + deltas[1]!.delta, "用户想要一个列表。");
     // 思考与正文是不同事件流
     assert.ok(h.events.ofType("message_delta").length >= 1);
+  } finally {
+    cleanupTempDir(h.dir);
+  }
+});
+
+test("loop: 计划模式 — 复杂任务出计划, 确认后注入执行 (v2-④)", async () => {
+  // 调用 1: 计划调用; 调用 2: 主循环
+  const scenario: FakeStep[][] = [
+    [{ type: "text", delta: "1. 读取 config.ts\n2. 修改端口\n3. 更新引用" }],
+    [{ type: "text", delta: "完成。" }],
+  ];
+  const h = makeLoop(new FakeProvider(scenario), { planning: true });
+  try {
+    const p = h.loop.runTurn("把端口改成 8080");
+    const plan = await h.events.waitFor((e) => e.type === "plan_proposed");
+    assert.ok((plan as Extract<import("@ki/shared").AgentEvent, { type: "plan_proposed" }>).plan.includes("修改端口"));
+    h.loop.resolvePlan((plan as { turnId: string }).turnId, true);
+    await p;
+    // 计划注入系统提示 + 计划作为 assistant 消息落盘
+    const system = h.provider.lastRequest!.system;
+    assert.ok(system.includes("已确认计划"));
+    assert.ok(system.includes("修改端口"));
+    const msgs = h.session.getMessages();
+    assert.ok(msgs.some((m) => m.role === "assistant" && (m as { text: string }).text.includes("[计划]")));
+    assert.equal(h.events.ofType("error").length, 0);
+  } finally {
+    cleanupTempDir(h.dir);
+  }
+});
+
+test("loop: 计划模式 — 无需计划直接执行; 拒绝则终止本轮", async () => {
+  // 无需计划
+  const h1 = makeLoop(new FakeProvider([[{ type: "text", delta: "无需计划" }], [{ type: "text", delta: "好的。" }]]), { planning: true });
+  try {
+    await h1.loop.runTurn("你好");
+    assert.equal(h1.events.ofType("plan_proposed").length, 0);
+    assert.equal(h1.events.ofType("agent_done").length, 1);
+  } finally {
+    cleanupTempDir(h1.dir);
+  }
+  // 拒绝计划 → 终止本轮, 不执行主循环
+  const h2 = makeLoop(new FakeProvider([[{ type: "text", delta: "1. 删库\n2. 跑路" }], [{ type: "text", delta: "不应出现" }]]), { planning: true });
+  try {
+    const p = h2.loop.runTurn("危险任务");
+    const plan = await h2.events.waitFor((e) => e.type === "plan_proposed");
+    h2.loop.resolvePlan((plan as { turnId: string }).turnId, false);
+    await p;
+    assert.equal(h2.events.ofType("interrupted").length, 1);
+    assert.equal(h2.events.ofType("agent_done").length, 0);
+  } finally {
+    cleanupTempDir(h2.dir);
+  }
+});
+
+test("loop: 计划模式 — 计划调用失败不阻塞任务", async () => {
+  class PlanFailProvider extends FakeProvider {
+    override async *stream(req: import("../provider/types.js").StreamRequest): AsyncIterable<import("../provider/types.js").ProviderEvent> {
+      if (req.tools.length === 0) throw new ProviderError("api", "plan failed", false);
+      yield* super.stream(req);
+    }
+  }
+  const h = makeLoop(new PlanFailProvider([[{ type: "text", delta: "好的。" }]]), { planning: true });
+  try {
+    await h.loop.runTurn("你好");
+    assert.equal(h.events.ofType("plan_proposed").length, 0);
+    assert.equal(h.events.ofType("agent_done").length, 1); // 直接执行
   } finally {
     cleanupTempDir(h.dir);
   }
