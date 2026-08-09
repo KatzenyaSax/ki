@@ -1,0 +1,107 @@
+{
+  "date": "2026-08-09T06:02:01.445Z",
+  "model": "deepseek-v4-flash",
+  "results": [
+    {
+      "task": "read-summary",
+      "ok": false,
+      "detail": "回复: ",
+      "durationMs": 229,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cacheRead": 0,
+      "toolCalls": 0,
+      "error": null
+    },
+    {
+      "task": "grep-find",
+      "ok": false,
+      "detail": "回复: ",
+      "durationMs": 257,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cacheRead": 0,
+      "toolCalls": 0,
+      "error": null
+    },
+    {
+      "task": "write-file",
+      "ok": false,
+      "detail": "greeting.txt 不存在",
+      "durationMs": 247,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cacheRead": 0,
+      "toolCalls": 0,
+      "error": null
+    },
+    {
+      "task": "edit-file",
+      "ok": false,
+      "detail": "内容: \"line1\\nFOO\\nline3\"",
+      "durationMs": 227,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cacheRead": 0,
+      "toolCalls": 0,
+      "error": null
+    },
+    {
+      "task": "multi-file",
+      "ok": false,
+      "detail": "config=false server=false",
+      "durationMs": 232,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cacheRead": 0,
+      "toolCalls": 0,
+      "error": null
+    },
+    {
+      "task": "bash-run",
+      "ok": false,
+      "detail": "回复: ",
+      "durationMs": 232,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cacheRead": 0,
+      "toolCalls": 0,
+      "error": null
+    },
+    {
+      "task": "long-task",
+      "ok": false,
+      "detail": "内容: [null,null,null]",
+      "durationMs": 250,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cacheRead": 0,
+      "toolCalls": 0,
+      "error": null
+    },
+    {
+      "task": "error-recovery",
+      "ok": false,
+      "detail": "回复: ; internal错误=0",
+      "durationMs": 239,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cacheRead": 0,
+      "toolCalls": 0,
+      "error": null
+    },
+    {
+      "task": "convention-follow",
+      "ok": false,
+      "detail": "report.md=false report.txt=false",
+      "durationMs": 183,
+      "inputTokens": 0,
+      "outputTokens": 0,
+      "cacheRead": 0,
+      "toolCalls": 0,
+      "error": null
+    }
+  ],
+  "pass": 0,
+  "total": 9
+}

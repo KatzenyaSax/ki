@@ -14,7 +14,8 @@
     "pretypecheck": "npm run build -w @ki/shared",
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --import tsx --test \"**/*.test.ts\""
+    "test": "node --import tsx --test \"**/*.test.ts\"",
+    "eval": "tsx scripts/eval.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.50.0",
