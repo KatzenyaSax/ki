@@ -50,8 +50,6 @@ export interface UiState {
   messages: SessionMessage[];
   cards: Record<string, ToolCardState>;
   pendingConfirm: Extract<AgentEvent, { type: "confirm_request" }> | null;
-  /** 待确认的计划 (v2-④) */
-  pendingPlan: Extract<AgentEvent, { type: "plan_proposed" }> | null;
   autoApprove: boolean;
   busy: boolean;
   notices: Notice[];
@@ -68,8 +66,10 @@ export interface UiState {
   model: string;
   /** 思考级别 */
   thinking: ThinkingLevel;
-  /** 思考过程 (messageId → 累积文本, 仅流式期间存在, 不持久化) */
-  thinkingMap: Record<string, string>;
+  /** 思考过程 (messageId → 累积文本 + 完成标记; 流式展开, 完成折叠) */
+  thinkingMap: Record<string, { text: string; done: boolean }>;
+  /** 流式计划 (messageId → {text, done}) */
+  planMap: Record<string, { text: string; done: boolean }>;
   /** 计划模式 (v2-④) */
   planningMode: PlanningMode;
   /** 全部历史工作空间 + 会话 (侧边栏树) */
@@ -91,7 +91,7 @@ const initialState: UiState = {
   messages: [],
   cards: {},
   pendingConfirm: null,
-  pendingPlan: null,
+  planMap: {},
   autoApprove: false,
   busy: false,
   notices: [],
@@ -126,7 +126,6 @@ export type Action =
   | { type: "thinking"; level: ThinkingLevel }
   | { type: "planning-mode"; mode: PlanningMode }
   | { type: "confirm-resolved" }
-  | { type: "plan-resolved" }
   | { type: "auto-approve"; on: boolean }
   | { type: "dismiss-notice"; id: string };
 
@@ -142,7 +141,7 @@ export function reducer(state: UiState, action: Action): UiState {
   switch (action.type) {
     case "hello":
       // 新内核就绪: 防御性重置 busy/弹窗 (崩溃重启后不会卡死)
-      return { ...state, sessionFile: action.sessionFile, busy: false, pendingConfirm: null, pendingPlan: null };
+      return { ...state, sessionFile: action.sessionFile, busy: false, pendingConfirm: null };
 
     case "hello-meta":
       return { ...state, contextWindow: action.contextWindow ?? state.contextWindow };
@@ -165,11 +164,23 @@ export function reducer(state: UiState, action: Action): UiState {
           return { ...state, messages, streamingId: e.messageId };
         }
         case "thinking_delta": {
-          const prev = state.thinkingMap[e.messageId] ?? "";
-          return { ...state, thinkingMap: { ...state.thinkingMap, [e.messageId]: prev + e.delta } };
+          const prev = state.thinkingMap[e.messageId] ?? { text: "", done: false };
+          return { ...state, thinkingMap: { ...state.thinkingMap, [e.messageId]: { text: prev.text + e.delta, done: false } } };
         }
-        case "message_complete":
-          return { ...state, streamingId: null };
+        case "plan_delta": {
+          const prev = state.planMap[e.messageId] ?? { text: "", done: false };
+          return { ...state, planMap: { ...state.planMap, [e.messageId]: { text: prev.text + e.delta, done: false } } };
+        }
+        case "plan_complete": {
+          return { ...state, planMap: { ...state.planMap, [e.messageId]: { text: e.plan, done: true } } };
+        }
+        case "message_complete": {
+          // 思考/计划完成 → 折叠 (输出时展开, 完成收起)
+          const thinkingMap = { ...state.thinkingMap };
+          const t = thinkingMap[e.messageId];
+          if (t) thinkingMap[e.messageId] = { ...t, done: true };
+          return { ...state, thinkingMap, streamingId: null };
+        }
         case "tool_call": {
           const cards = { ...state.cards };
           cards[e.toolCallId] = {
@@ -201,8 +212,7 @@ export function reducer(state: UiState, action: Action): UiState {
         }
         case "confirm_request":
           return { ...state, pendingConfirm: e };
-        case "plan_proposed":
-          return { ...state, pendingPlan: e };
+
         case "auto_approve":
           return { ...state, autoApprove: e.on };
         case "agent_done":
@@ -257,6 +267,7 @@ export function reducer(state: UiState, action: Action): UiState {
             lastInput: data.session.lastInput ?? state.lastInput,
             cards: {},
             thinkingMap: {},
+        planMap: {},
             streamingId: null,
             busy: false,
           };
@@ -271,7 +282,7 @@ export function reducer(state: UiState, action: Action): UiState {
     case "status":
       // 内核重启/崩溃恢复: 重置运行态 (busy/弹窗), 防止界面卡死
       if (action.status === "restarting" || action.status === "starting") {
-        return { ...state, kernelStatus: action.status, kernelDetail: action.detail, busy: false, pendingConfirm: null, pendingPlan: null };
+        return { ...state, kernelStatus: action.status, kernelDetail: action.detail, busy: false, pendingConfirm: null };
       }
       return { ...state, kernelStatus: action.status, kernelDetail: action.detail };
 
@@ -298,8 +309,8 @@ export function reducer(state: UiState, action: Action): UiState {
         messages: [],
         cards: {},
         thinkingMap: {},
+        planMap: {},
         pendingConfirm: null,
-        pendingPlan: null,
         sessionTitle: "",
         usage: null,
         lastInput: 0,
@@ -333,8 +344,6 @@ export function reducer(state: UiState, action: Action): UiState {
     case "confirm-resolved":
       return { ...state, pendingConfirm: null };
 
-    case "plan-resolved":
-      return { ...state, pendingPlan: null };
 
     case "auto-approve":
       return { ...state, autoApprove: action.on };
@@ -349,8 +358,7 @@ export interface KiApp {
   send: (msg: unknown) => void;
   request: (type: string, extra?: Record<string, unknown>) => string;
   confirm: (decision: ConfirmDecision) => void;
-  /** 计划确认/拒绝 (v2-④) */
-  confirmPlan: (turnId: string, approved: boolean) => void;
+
   sendPrompt: (text: string) => void;
   interrupt: () => void;
   refreshSessions: () => void;
@@ -461,14 +469,6 @@ export function useKiApp(): KiApp {
   );
 
   /** 计划确认: 发送 RPC 并清除计划卡片 (拒绝同样清除, 内核终止本轮) */
-  const confirmPlan = useCallback(
-    (turnId: string, approved: boolean) => {
-      send({ id: `req-${++seqRef.current}`, type: "plan_confirm", turnId, approved });
-      dispatch({ type: "plan-resolved" });
-    },
-    [send],
-  );
-
   const sendPrompt = useCallback(
     (text: string) => {
       dispatch({ type: "local-user-msg", text });
@@ -583,5 +583,5 @@ export function useKiApp(): KiApp {
     [switchWorkspace, request, refreshWorkspaces, refreshSettings],
   );
 
-  return { state, send, request, confirm, confirmPlan, sendPrompt, interrupt, refreshSessions, newSession, resumeSession, deleteSession, setAutoApprove, dismissNotice, toggleSettings, refreshSettings, setThinking, setPlanningMode, refreshWorkspaces, switchWorkspace, createWorkspace, newSessionIn, deleteWorkspace };
+  return { state, send, request, confirm, sendPrompt, interrupt, refreshSessions, newSession, resumeSession, deleteSession, setAutoApprove, dismissNotice, toggleSettings, refreshSettings, setThinking, setPlanningMode, refreshWorkspaces, switchWorkspace, createWorkspace, newSessionIn, deleteWorkspace };
 }

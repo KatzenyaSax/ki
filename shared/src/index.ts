@@ -53,8 +53,9 @@ export type AgentEvent =
   | { type: "agent_done"; turnId: string; usage: Usage }
   | { type: "interrupted"; turnId: string; partialMessage?: string }
 
-  // 计划模式 (v2): 复杂任务先出计划, 等待用户确认
-  | { type: "plan_proposed"; turnId: string; plan: string }
+  // 计划模式 (v2): 复杂任务先出计划, 流式展示 (与思考过程同交互: 展开生成/完成折叠)
+  | { type: "plan_delta"; turnId: string; messageId: string; delta: string }
+  | { type: "plan_complete"; turnId: string; messageId: string; plan: string }
 
   // 错误: 均为最终错误 (重试已在内核耗尽); UI 提供"重试" = 重发 prompt
   | { type: "error"; code: ErrorCode; message: string; retryable: boolean; turnId?: string }
@@ -83,7 +84,6 @@ export type Request =
   | { id: string; type: "set_auto_approve"; on: boolean } // R4-2: 状态条开关
   | { id: string; type: "set_thinking"; level: ThinkingLevel } // 思考级别 (下次生成生效)
   | { id: string; type: "set_planning"; mode: PlanningMode } // 计划模式: auto/always/off
-  | { id: string; type: "plan_confirm"; turnId: string; approved: boolean } // 计划确认/拒绝
   | { id: string; type: "new_session" }
   | { id: string; type: "resume"; sessionFile?: string } // 缺省 = 最近会话
   | { id: string; type: "list_sessions" }
@@ -136,6 +136,8 @@ export type SessionMessage =
       interrupted?: boolean;
       /** 思考过程全文 (persisted: 重启后仍可展开查看) */
       thinking?: string;
+      /** 计划全文 (persisted: 重启后仍可展开查看) */
+      plan?: string;
       toolCalls: SessionToolCall[];
     };
 

@@ -139,9 +139,8 @@ function runKernelTask(task: EvalTask, settings: Settings, planning: boolean): P
             // 评估模式: 自动允许 (关注任务完成, 不测权限交互)
             kernel.stdin!.write(JSON.stringify({ id: "c-" + Math.random().toString(36).slice(2), type: "confirm_answer", confirmId: msg.confirmId, decision: "allow_session" }) + "\n");
             break;
-          case "plan_proposed":
-            // 评估模式: 自动确认计划
-            kernel.stdin!.write(JSON.stringify({ id: "p-" + Math.random().toString(36).slice(2), type: "plan_confirm", turnId: msg.turnId, approved: true }) + "\n");
+          case "plan_complete":
+            // 计划流式展示完成, 无需确认 (自动执行)
             break;
           case "message_delta": {
             const mid = String(msg.messageId);

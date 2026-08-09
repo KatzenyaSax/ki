@@ -21,6 +21,7 @@ export type SessionEntry =
       text: string;
       interrupted?: boolean;
       thinking?: string;
+      plan?: string;
       toolUses: { id: string; tool: ToolName; params: unknown; summary: string }[];
     }
   | {
@@ -112,8 +113,9 @@ export class Session {
     toolUses: { id: string; tool: ToolName; params: unknown; summary: string }[],
     interrupted = false,
     thinking?: string,
+    plan?: string,
   ): void {
-    const entry: SessionEntry = { id, ts: Date.now(), kind: "assistant", text, interrupted, thinking, toolUses };
+    const entry: SessionEntry = { id, ts: Date.now(), kind: "assistant", text, interrupted, thinking, plan, toolUses };
     this.#append(entry);
   }
 
@@ -234,6 +236,7 @@ export class Session {
           ts: entry.ts,
           interrupted: entry.interrupted,
           thinking: entry.thinking,
+          plan: entry.plan,
           toolCalls: entry.toolUses.map(
             (tu): SessionToolCall => ({
               id: tu.id,

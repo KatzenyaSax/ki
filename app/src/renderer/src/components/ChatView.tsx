@@ -63,21 +63,30 @@ function UserMessage({ msg }: { msg: SessionMessage }) {
   );
 }
 
-function AssistantMessage({ msg, streaming, cards, liveThinking }: { msg: SessionMessage; streaming: boolean; cards: Record<string, ToolCardState>; liveThinking?: string }) {
+function AssistantMessage({ msg, streaming, cards, liveThinking, livePlan }: { msg: SessionMessage; streaming: boolean; cards: Record<string, ToolCardState>; liveThinking?: { text: string; done: boolean }; livePlan?: { text: string; done: boolean } }) {
   if (msg.role !== "assistant") return null;
-  // 持久化的思考 (msg.thinking) 优先; 流式期间的用 liveThinking
-  const thinking = msg.thinking ?? liveThinking;
+  // 持久化 (msg.thinking/msg.plan) 优先; 流式期间的用 live 增量 (done=false 时展开, 完成折叠)
+  const thinking = liveThinking ? liveThinking : msg.thinking ? { text: msg.thinking, done: true } : null;
+  const plan = livePlan ? livePlan : msg.plan ? { text: msg.plan, done: true } : null;
   return (
     <div className="msg-row assistant">
       <div className="msg-avatar">ki</div>
       <div className="msg-content">
         {msg.interrupted && <div className="msg-interrupted-tag">已中断</div>}
         {thinking ? (
-          <details className="thinking-block">
+          <details className="thinking-block" open={!thinking.done}>
             <summary>
-              🧠 思考过程{streaming && !msg.text ? "（进行中…）" : ""}
+              🧠 思考过程{!thinking.done ? "（生成中…）" : ""}
             </summary>
-            <div className="thinking-content">{thinking}</div>
+            <div className="thinking-content">{thinking.text}</div>
+          </details>
+        ) : null}
+        {plan ? (
+          <details className="thinking-block plan" open={!plan.done}>
+            <summary>
+              📋 执行计划{!plan.done ? "（生成中…）" : ""}
+            </summary>
+            <div className="thinking-content">{plan.text}</div>
           </details>
         ) : null}
         {msg.text.trim() ? (
@@ -151,33 +160,6 @@ function ConfirmDialog({ app }: { app: KiApp }) {
           </button>
           <button className="btn primary" onClick={() => confirm("allow")}>
             允许
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ============ 计划确认卡片 (v2-④) ============
-
-function PlanDialog({ app }: { app: KiApp }) {
-  const { state, confirmPlan } = app;
-  const pending = state.pendingPlan;
-  if (!pending) return null;
-  return (
-    <div className="dialog-backdrop">
-      <div className="dialog">
-        <div className="dialog-title">📋 AI 的执行计划</div>
-        <div className="dialog-body">
-          <p className="dialog-summary">AI 打算按以下步骤完成任务，确认后开始执行：</p>
-          <pre className="plan-text">{pending.plan}</pre>
-        </div>
-        <div className="dialog-actions">
-          <button className="btn danger" onClick={() => confirmPlan(pending.turnId, false)}>
-            拒绝，不要执行
-          </button>
-          <button className="btn primary" onClick={() => confirmPlan(pending.turnId, true)}>
-            确认，开始执行
           </button>
         </div>
       </div>
@@ -400,7 +382,6 @@ export function ChatView({ app }: { app: KiApp }) {
 
       <Composer app={app} />
       <ConfirmDialog app={app} />
-      <PlanDialog app={app} />
     </main>
   );
 }

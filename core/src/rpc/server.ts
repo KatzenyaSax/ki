@@ -133,12 +133,6 @@ export class RpcServer {
         respond();
         return;
       }
-      case "plan_confirm": {
-        const { turnId, approved } = msg as { turnId: string; approved: boolean };
-        this.deps.loop.resolvePlan(turnId, approved);
-        respond();
-        return;
-      }
       case "set_planning": {
         const { mode } = msg as { mode: string };
         if (mode !== "auto" && mode !== "always" && mode !== "off") {

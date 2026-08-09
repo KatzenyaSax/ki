@@ -59,7 +59,6 @@ export class AgentLoop {
   private thinkingLevel: ThinkingLevel = "medium";
   private lastInput = 0; // 最近一次调用的输入规模 (当前上下文占用)
   private hasCompacted = false; // 会话级: 已压缩过不再触发 (视图已变小)
-  private pendingPlan: { turnId: string; resolve: (approved: boolean) => void } | null = null;
   private planText: string | null = null; // 已确认计划 (注入系统提示)
   private planningMode: PlanningMode = "auto";
 
@@ -96,10 +95,6 @@ export class AgentLoop {
     this.abort.abort();
     for (const resolve of this.pendingConfirms.values()) resolve("reject");
     this.pendingConfirms.clear();
-    if (this.pendingPlan) {
-      this.pendingPlan.resolve(false);
-      this.pendingPlan = null;
-    }
   }
 
   /** R4-1: 确认应答 (由 RPC 层调用) */
@@ -124,14 +119,6 @@ export class AgentLoop {
     this.planningMode = mode;
   }
 
-  /** 计划确认 (由 RPC 层调用); 拒绝 = 终止本轮 */
-  resolvePlan(turnId: string, approved: boolean): void {
-    if (this.pendingPlan?.turnId === turnId) {
-      this.pendingPlan.resolve(approved);
-      this.pendingPlan = null;
-    }
-  }
-
   /** 上下文窗口 (模型目录网络刷新后更新) */
   setContextWindow(n: number): void {
     this.opts.contextWindow = n;
@@ -153,11 +140,8 @@ export class AgentLoop {
     }
     this.#emitSessionInfo();
 
-    // 计划模式: 复杂任务先出计划并等待确认 (v2-④)
-    if (this.planningMode !== "off") {
-      const plan = await this.#maybePlan(userText, turnId);
-      if (!plan) return; // 计划被拒绝 → 本轮终止 (已 emit interrupted)
-    }
+    // 计划模式: 复杂任务先出计划并流式展示 (v2-④), 不拦截执行
+    await this.#doPlan(userText, turnId);
 
     try {
       await this.#loop(turnId);
@@ -414,38 +398,35 @@ export class AgentLoop {
     return out;
   }
 
-  // ---- 计划模式 (v2-④): 轻量计划调用 → 确认 → 注入执行 ----
+  // ---- 计划模式 (v2-④): 轻量计划调用 → 流式展示 → 自动执行 (与思考同交互) ----
 
-  /** 返回 true = 继续执行; false = 计划被拒, 本轮终止 */
-  async #maybePlan(userText: string, turnId: string): Promise<boolean> {
+  /** 生成计划 (若有): 流式 emit plan_delta, 完成 emit plan_complete + 落盘 + 注入系统提示 */
+  async #doPlan(userText: string, turnId: string): Promise<void> {
     const mode = this.planningMode;
-    if (mode === "off") return true;
+    if (mode === "off") return;
 
+    const planMessageId = newId();
     let plan: string | null = null;
     try {
-      plan = await this.#generatePlan(userText, mode === "always");
+      plan = await this.#streamPlan(userText, mode === "always", turnId, planMessageId);
     } catch {
       plan = null; // 计划调用失败不阻塞任务
     }
-    if (!plan) return true; // auto 模式判定无需计划
+    if (!plan) return; // auto 模式判定无需计划
 
-    // 等待用户确认 (无限挂起, 中断=拒绝)
-    const approved = await new Promise<boolean>((resolve) => {
-      this.pendingPlan = { turnId, resolve };
-      this.emit({ type: "plan_proposed", turnId, plan });
-    });
-    if (!approved) {
-      this.emit({ type: "interrupted", turnId, partialMessage: `计划被拒绝: ${plan.slice(0, 60)}…` });
-      return false;
-    }
-    // 确认: 计划作为 assistant 消息落盘 (resume 后仍在上下文) + 注入系统提示
-    this.#session.appendAssistant(newId(), `[计划]\n${plan}`, []);
+    // 计划作为 assistant 消息落盘 (resume 后仍在上下文, 前端按 plan 字段渲染折叠块)
+    this.#session.appendAssistant(planMessageId, "", [], false, undefined, plan);
     this.planText = plan;
-    return true;
+    this.emit({ type: "plan_complete", turnId, messageId: planMessageId, plan });
   }
 
-  /** 计划调用: auto 模式判断是否需要计划; always 模式强制输出计划 (thinking off, 轻量) */
-  async #generatePlan(userText: string, force: boolean): Promise<string | null> {
+  /** 计划调用 (流式): auto 判断是否需要; always 强制; 返回计划或 null */
+  async #streamPlan(
+    userText: string,
+    force: boolean,
+    turnId: string,
+    messageId: string,
+  ): Promise<string | null> {
     const system = force
       ? "你是任务规划器。把用户请求拆解为分步执行计划，每行一步，标注涉及的文件路径。只输出计划正文，不要其他说明。"
       : "你是任务规划器。判断用户的请求是否需要分步执行（涉及多个文件、多步骤、或需要先探查再动手的任务）。" +
@@ -461,7 +442,10 @@ export class AgentLoop {
       thinking: { enabled: false, budget: 0 },
     };
     for await (const ev of this.#streamWithRetry(req)) {
-      if (ev.type === "text") text += ev.delta;
+      if (ev.type === "text") {
+        text += ev.delta;
+        this.emit({ type: "plan_delta", turnId, messageId, delta: ev.delta });
+      }
     }
     const trimmed = text.trim();
     if (!trimmed) return null;
@@ -476,9 +460,9 @@ export class AgentLoop {
     const contextFiles = this.opts.contextFilesContent.trim()
       ? `\n\n<project_context>\n${this.opts.contextFilesContent.trim()}\n</project_context>`
       : "";
-    // 已确认计划: 严格按步骤执行
+    // 已生成计划: 严格按步骤执行
     const planSection = this.planText
-      ? `\n\n[已确认计划 — 严格按步骤执行, 不要跳过或合并步骤, 每完成一步核对下一步]\n${this.planText}`
+      ? `\n\n[已生成计划 — 严格按步骤执行, 不要跳过或合并步骤, 每完成一步核对下一步]\n${this.planText}`
       : "";
     return [
       "You are an expert coding assistant running inside ki, a desktop coding agent.",
