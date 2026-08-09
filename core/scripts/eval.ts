@@ -83,6 +83,12 @@ function runKernelTask(task: EvalTask, settings: Settings, planning: boolean): P
       if (done) return;
       done = true;
       clearTimeout(timeout);
+      // 任务完成即关闭内核 stdin, 让进程干净退出 (否则挂起等 EOF)
+      try {
+        kernel.stdin?.end();
+      } catch {
+        // 已关闭则忽略
+      }
       const lastId = [...deltas.keys()].at(-1);
       const reply = lastId ? (deltas.get(lastId) ?? "") : "";
       const ctx: EvalContext = { dir, events, reply, usage };
