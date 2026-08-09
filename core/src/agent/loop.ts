@@ -3,6 +3,7 @@ import type {
   ConfirmDecision,
   SessionInfo,
   ThinkingLevel,
+  PlanningMode,
   ToolName,
   Usage,
 } from "@ki/shared";
@@ -43,8 +44,8 @@ export interface AgentLoopOptions {
   thinkingLevel?: ThinkingLevel;
   /** 摘要模型 (默认 haiku 便宜档; 可配置主模型) */
   summarizerModel?: string;
-  /** 计划模式开关 (默认开启: 每轮先做轻量计划判断) */
-  planning?: boolean;
+  /** 计划模式 (默认 auto: 计划调用自判断) */
+  planningMode?: PlanningMode;
   /** 计划模型 (默认主模型; 可配置 haiku 等) */
   plannerModel?: string;
 }
@@ -60,9 +61,11 @@ export class AgentLoop {
   private hasCompacted = false; // 会话级: 已压缩过不再触发 (视图已变小)
   private pendingPlan: { turnId: string; resolve: (approved: boolean) => void } | null = null;
   private planText: string | null = null; // 已确认计划 (注入系统提示)
+  private planningMode: PlanningMode = "auto";
 
   constructor(private readonly opts: AgentLoopOptions) {
     this.thinkingLevel = opts.thinkingLevel ?? "medium";
+    this.planningMode = opts.planningMode ?? "auto";
   }
 
   get isBusy(): boolean {
@@ -116,6 +119,11 @@ export class AgentLoop {
     this.thinkingLevel = level;
   }
 
+  /** 计划模式: auto (自判断) / always (总是计划) / off (关闭) */
+  setPlanningMode(mode: PlanningMode): void {
+    this.planningMode = mode;
+  }
+
   /** 计划确认 (由 RPC 层调用); 拒绝 = 终止本轮 */
   resolvePlan(turnId: string, approved: boolean): void {
     if (this.pendingPlan?.turnId === turnId) {
@@ -146,7 +154,7 @@ export class AgentLoop {
     this.#emitSessionInfo();
 
     // 计划模式: 复杂任务先出计划并等待确认 (v2-④)
-    if (this.opts.planning ?? true) {
+    if (this.planningMode !== "off") {
       const plan = await this.#maybePlan(userText, turnId);
       if (!plan) return; // 计划被拒绝 → 本轮终止 (已 emit interrupted)
     }
@@ -410,13 +418,16 @@ export class AgentLoop {
 
   /** 返回 true = 继续执行; false = 计划被拒, 本轮终止 */
   async #maybePlan(userText: string, turnId: string): Promise<boolean> {
+    const mode = this.planningMode;
+    if (mode === "off") return true;
+
     let plan: string | null = null;
     try {
-      plan = await this.#generatePlan(userText);
+      plan = await this.#generatePlan(userText, mode === "always");
     } catch {
       plan = null; // 计划调用失败不阻塞任务
     }
-    if (!plan) return true; // 无需计划
+    if (!plan) return true; // auto 模式判定无需计划
 
     // 等待用户确认 (无限挂起, 中断=拒绝)
     const approved = await new Promise<boolean>((resolve) => {
@@ -433,12 +444,13 @@ export class AgentLoop {
     return true;
   }
 
-  /** 计划调用: 判断任务是否需要计划, 需要则输出分步计划 (thinking off, 轻量) */
-  async #generatePlan(userText: string): Promise<string | null> {
-    const system =
-      "你是任务规划器。判断用户的请求是否需要分步执行（涉及多个文件、多步骤、或需要先探查再动手的任务）。" +
-      "如果需要：输出分步计划，每行一步，标注涉及的文件路径。" +
-      "如果任务很简单（单文件读取、简短问答、单一操作）：只输出四个字：无需计划。";
+  /** 计划调用: auto 模式判断是否需要计划; always 模式强制输出计划 (thinking off, 轻量) */
+  async #generatePlan(userText: string, force: boolean): Promise<string | null> {
+    const system = force
+      ? "你是任务规划器。把用户请求拆解为分步执行计划，每行一步，标注涉及的文件路径。只输出计划正文，不要其他说明。"
+      : "你是任务规划器。判断用户的请求是否需要分步执行（涉及多个文件、多步骤、或需要先探查再动手的任务）。" +
+        "如果需要：输出分步计划，每行一步，标注涉及的文件路径。" +
+        "如果任务很简单（单文件读取、简短问答、单一操作）：只输出四个字：无需计划。";
     let text = "";
     const req: StreamRequest = {
       system,
@@ -452,7 +464,8 @@ export class AgentLoop {
       if (ev.type === "text") text += ev.delta;
     }
     const trimmed = text.trim();
-    if (!trimmed || trimmed.includes("无需计划")) return null;
+    if (!trimmed) return null;
+    if (!force && trimmed.includes("无需计划")) return null;
     return trimmed;
   }
 

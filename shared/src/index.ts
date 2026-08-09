@@ -24,6 +24,9 @@ export type ToolStatus = "queued" | "waiting_confirm" | "running" | "done" | "fa
 /** 思考级别 (pi 同款): 控制 extended thinking 预算 */
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
+/** 计划模式 (v2-④): auto=计划调用自判断 / always=总是出计划 / off=关闭 */
+export type PlanningMode = "auto" | "always" | "off";
+
 // ============ AgentEvent (内核→前端, 单向推送) ============
 
 export type AgentEvent =
@@ -79,6 +82,7 @@ export type Request =
   | { id: string; type: "interrupt" }
   | { id: string; type: "set_auto_approve"; on: boolean } // R4-2: 状态条开关
   | { id: string; type: "set_thinking"; level: ThinkingLevel } // 思考级别 (下次生成生效)
+  | { id: string; type: "set_planning"; mode: PlanningMode } // 计划模式: auto/always/off
   | { id: string; type: "plan_confirm"; turnId: string; approved: boolean } // 计划确认/拒绝
   | { id: string; type: "new_session" }
   | { id: string; type: "resume"; sessionFile?: string } // 缺省 = 最近会话

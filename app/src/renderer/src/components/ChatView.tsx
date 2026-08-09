@@ -195,6 +195,12 @@ const THINKING_OPTIONS: { level: "off" | "low" | "medium" | "high" | "max"; labe
   { level: "max", label: "最高" },
 ];
 
+const PLANNING_OPTIONS: { mode: "auto" | "always" | "off"; label: string }[] = [
+  { mode: "auto", label: "自动" },
+  { mode: "always", label: "总是计划" },
+  { mode: "off", label: "关" },
+];
+
 /** pi 风格数字: 183k / 268k / 60M */
 function fmtTokens(n: number): string {
   if (n < 1000) return String(n);
@@ -216,7 +222,7 @@ function estimateCost(model: string, u: { inputTokens: number; outputTokens: num
 }
 
 function Composer({ app }: { app: KiApp }) {
-  const { state, sendPrompt, interrupt, toggleSettings, setThinking } = app;
+  const { state, sendPrompt, interrupt, toggleSettings, setThinking, setPlanningMode } = app;
   const [text, setText] = useState("");
   const taRef = useRef<HTMLTextAreaElement>(null);
 
@@ -270,6 +276,18 @@ function Composer({ app }: { app: KiApp }) {
               key={o.level}
               className={`thinking-btn${state.thinking === o.level ? " active" : ""}`}
               onClick={() => setThinking(o.level)}
+            >
+              {o.label}
+            </button>
+          ))}
+        </span>
+        <span className="thinking-group" title="计划模式 — 复杂任务先出计划再执行">
+          <span className="thinking-label">计划</span>
+          {PLANNING_OPTIONS.map((o) => (
+            <button
+              key={o.mode}
+              className={`thinking-btn${state.planningMode === o.mode ? " active" : ""}`}
+              onClick={() => setPlanningMode(o.mode)}
             >
               {o.label}
             </button>

@@ -106,7 +106,7 @@ async function main(): Promise<void> {
     emit,
     thinkingLevel: args.thinking,
     contextWindow: resolveContextWindowWithCatalog(args.model, args.contextWindow),
-    planning: !args.noPlanning,
+    planningMode: args.noPlanning ? "off" : "auto",
   });
 
   const contextWindow = resolveContextWindowWithCatalog(args.model, args.contextWindow);
