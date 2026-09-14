@@ -72,4 +72,5 @@
 ## V2 进度
 
 - ✅ **① 渐进式压缩**（上下文系统）: 工具结果驱逐（零 LLM，内容替换非删消息）→ 结构化归档（按轮次）→ 合并 → 免底截断。参考 Claude Code 多机制设计但未照搬（Microcompact 绑定 Anthropic 私有能力已舍弃）。视图状态 `view_state` 快照持久化，旧 `summary` 条目自动兼容。细节: docs/design/agent-loop.md R3-3/R3-4。
-- ⏳ 待办: ④ skill 支持 → ③ 斜杠命令 → ② 工具系统 + MCP
+- ✅ **④ Skill 支持 + ③ 斜杠命令**: ki 专属技能目录（项目级覆盖全局），渐进式披露（L1 清单注入 → 模型按需 read）；统一命令系统（UI 本地命令 + 内核 RPC 命令 + 动态 skill:xxx），输入 / 触发补全菜单。细节: docs/design/skills-and-commands.md。
+- ⏳ 待办: ② 工具系统 + MCP

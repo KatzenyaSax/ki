@@ -86,6 +86,9 @@ export type Request =
   | { id: string; type: "resume"; sessionFile?: string } // 缺省 = 最近会话
   | { id: string; type: "list_sessions" }
   | { id: string; type: "list_workspaces" } // 全部历史工作空间 + 各自会话
+  | { id: string; type: "list_skills" } // 技能清单 (渐进式披露 L1 的展示面)
+  | { id: string; type: "invoke_skill"; name: string; task: string } // 手动调用技能 (/skill:xxx)
+  | { id: string; type: "compact" } // 手动压缩上下文 (/compact)
   | { id: string; type: "delete_workspace"; workspace: string } // 删除整个工作空间 (全部会话)
   | { id: string; type: "delete_session"; sessionFile: string };
 
@@ -151,6 +154,13 @@ export interface SessionInfo {
 export interface WorkspaceSummary {
   workspace: string;
   sessions: { sessionFile: string; title: string; updated: number }[];
+}
+
+/** Skill 清单条目 (v2-④: 技能列表, 前端补全菜单用) */
+export interface SkillInfo {
+  name: string;
+  description: string;
+  source: "project" | "global";
 }
 
 export const isRequest = (obj: unknown): obj is Request =>

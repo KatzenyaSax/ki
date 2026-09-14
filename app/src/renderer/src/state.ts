@@ -4,6 +4,7 @@ import type {
   ConfirmDecision,
   Response,
   SessionMessage,
+  SkillInfo,
   ThinkingLevel,
   ToolName,
   Usage,
@@ -73,6 +74,10 @@ export interface UiState {
   toolLabel: string;
   /** 全部历史工作空间 + 会话 (侧边栏树) */
   workspaces: WorkspaceSummary[];
+  /** 已加载技能 (v2-④) */
+  skills: SkillInfo[];
+  /** 信息面板: 技能/命令列表 (v2-③④) */
+  infoPanel: "skills" | "help" | null;
   /** 切换工作空间后待恢复的会话文件; "new" = 开新会话 */
   pendingResume: string | "new" | null;
 }
@@ -105,6 +110,8 @@ const initialState: UiState = {
   toolLabel: "",
   thinkingMap: {},
   workspaces: [],
+  skills: [],
+  infoPanel: null,
   pendingResume: null,
 };
 
@@ -116,6 +123,8 @@ export type Action =
   | { type: "status"; status: KernelStatus; detail?: string }
   | { type: "settings-loaded"; settings: KiSettings }
   | { type: "workspaces"; workspaces: WorkspaceSummary[] }
+  | { type: "skills"; skills: SkillInfo[] }
+  | { type: "info-panel"; panel: "skills" | "help" | null }
   | { type: "workspace-switching"; path: string; resume?: string | null }
   | { type: "workspace-switched" }
   | { type: "set-settings-view"; on: boolean }
@@ -257,6 +266,7 @@ export function reducer(state: UiState, action: Action): UiState {
               session?: { messages: SessionMessage[]; title: string; sessionFile: string; usage?: Usage; lastInput?: number };
               sessions?: SessionListItem[];
               workspaces?: WorkspaceSummary[];
+              skills?: SkillInfo[];
             }
           | undefined;
         if (data?.session) {
@@ -276,6 +286,7 @@ export function reducer(state: UiState, action: Action): UiState {
         }
         if (data?.sessions) return { ...state, sessions: data.sessions };
         if (data?.workspaces) return { ...state, workspaces: data.workspaces };
+        if (data?.skills) return { ...state, skills: data.skills };
         return state;
       }
       return { ...state, notices: [...state.notices, notice("error", `请求失败: ${msg.error.message}`)] };
@@ -300,6 +311,12 @@ export function reducer(state: UiState, action: Action): UiState {
 
     case "workspaces":
       return { ...state, workspaces: action.workspaces };
+
+    case "skills":
+      return { ...state, skills: action.skills };
+
+    case "info-panel":
+      return { ...state, infoPanel: action.panel };
 
     case "workspace-switching":
       // 立即切 workspace + 清空旧会话视图; 等 hello 后 resume/new_session
@@ -367,6 +384,14 @@ export interface KiApp {
   toggleSettings: (on: boolean) => void;
   refreshSettings: () => void;
   setThinking: (level: ThinkingLevel) => void;
+  /** 手动调用技能 (/skill:xxx) */
+  invokeSkill: (name: string, task: string) => void;
+  /** 手动压缩 (/compact) */
+  compact: () => void;
+  /** 信息面板 (技能/命令列表) */
+  openPanel: (panel: "skills" | "help" | null) => void;
+  /** 本地提示条 */
+  notify: (text: string) => void;
   refreshWorkspaces: () => void;
   switchWorkspace: (path: string, resume?: string | "new" | null) => void;
   createWorkspace: () => Promise<void>;
@@ -410,6 +435,7 @@ export function useKiApp(): KiApp {
           else request("resume", target ? { sessionFile: target } : {});
           request("list_sessions");
           request("list_workspaces");
+          request("list_skills");
           resumed = true;
         }
         // 切换完成后删除旧工作空间 (RPC 保护: 不允许删活动空间)
@@ -515,6 +541,28 @@ export function useKiApp(): KiApp {
     [request],
   );
 
+  /** 技能调用 (/skill:xxx): 本地显示原命令, 内核展开指令并执行 */
+  const invokeSkill = useCallback(
+    (name: string, task: string) => {
+      dispatch({ type: "local-user-msg", text: `/skill:${name}${task ? ` ${task}` : ""}` });
+      request("invoke_skill", { name, task });
+    },
+    [request],
+  );
+
+  /** 手动压缩 (/compact) */
+  const compact = useCallback(() => request("compact"), [request]);
+
+  const openPanel = useCallback(
+    (panel: "skills" | "help" | null) => dispatch({ type: "info-panel", panel }),
+    [],
+  );
+
+  const notify = useCallback(
+    (text: string) => dispatch({ type: "notice", notice: notice("info", text) }),
+    [],
+  );
+
   /** 切换工作空间: 主进程重启内核 → hello → 恢复目标会话 */
   const switchWorkspace = useCallback(
     (path: string, resume?: string | null) => {
@@ -568,5 +616,5 @@ export function useKiApp(): KiApp {
     [switchWorkspace, request, refreshWorkspaces, refreshSettings],
   );
 
-  return { state, send, request, confirm, sendPrompt, interrupt, refreshSessions, newSession, resumeSession, deleteSession, setAutoApprove, dismissNotice, toggleSettings, refreshSettings, setThinking, refreshWorkspaces, switchWorkspace, createWorkspace, newSessionIn, deleteWorkspace };
+  return { state, send, request, confirm, sendPrompt, interrupt, refreshSessions, newSession, resumeSession, deleteSession, setAutoApprove, dismissNotice, toggleSettings, refreshSettings, setThinking, invokeSkill, compact, openPanel, notify, refreshWorkspaces, switchWorkspace, createWorkspace, newSessionIn, deleteWorkspace };
 }

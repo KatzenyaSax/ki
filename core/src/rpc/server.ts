@@ -5,6 +5,8 @@ import type { AgentLoop } from "../agent/loop.js";
 import type { SessionManager } from "../session/session.js";
 import { findWorkspaceDir, listAllWorkspaces } from "../session/session.js";
 import type { Session } from "../session/session.js";
+import type { Skill } from "../skills/skills.js";
+import { toSkillInfos } from "../skills/skills.js";
 import fs from "node:fs";
 
 /**
@@ -40,6 +42,14 @@ export interface RpcServerDeps {
   getSession: () => Session | null;
   emit: (event: AgentEvent) => void;
   contextWindow: number;
+  /** 已扫描的技能清单 (v2-④) */
+  skills?: Skill[];
+}
+
+/** 技能调用 prompt (/skill:xxx 语义 A: 展开指令, 模型自己 read SKILL.md 全文) */
+function buildSkillPrompt(skill: Skill, task: string): string {
+  const todo = task.trim() || "（未指定具体任务，请根据当前对话上下文执行）";
+  return `请使用「${skill.name}」技能完成以下任务：${todo}\n\n技能说明位于 ${skill.filePath}，请先 read 它，然后严格按说明执行。`;
 }
 
 export class RpcServer {
@@ -165,6 +175,33 @@ export class RpcServer {
       }
       case "list_workspaces": {
         respond({ workspaces: listAllWorkspaces() });
+        return;
+      }
+      case "list_skills": {
+        respond({ skills: toSkillInfos(this.deps.skills ?? []) });
+        return;
+      }
+      case "invoke_skill": {
+        const { name, task } = msg as { name: string; task: string };
+        const skill = (this.deps.skills ?? []).find((s) => s.name === name);
+        if (!skill) {
+          fail("api", `未找到技能: ${name}`);
+          return;
+        }
+        if (this.deps.loop.isBusy) {
+          this.pendingPrompts.push(buildSkillPrompt(skill, task));
+          respond({ queued: true });
+          return;
+        }
+        this.#ensureSession();
+        respond({ queued: false });
+        await this.deps.loop.runTurn(buildSkillPrompt(skill, task));
+        this.#drainQueue();
+        return;
+      }
+      case "compact": {
+        respond();
+        await this.deps.loop.forceCompact();
         return;
       }
       case "delete_workspace": {

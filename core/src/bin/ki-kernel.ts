@@ -13,6 +13,7 @@ import { builtinTools } from "../tools/index.js";
 import { PermissionGate } from "../perm/gate.js";
 import { SessionManager } from "../session/session.js";
 import { loadContextFiles } from "../context/agents.js";
+import { scanSkills, formatSkillsForPrompt } from "../skills/skills.js";
 import { RpcServer } from "../rpc/server.js";
 
 interface Args {
@@ -98,6 +99,7 @@ async function main(): Promise<void> {
   const sessionManager = SessionManager.forWorkspace(workspace);
   const session = sessionManager.openLatest(); // 无会话时为 null (前端引导创建, 不自动建)
   const contextFiles = loadContextFiles(workspace);
+  const skills = scanSkills(workspace); // v2-④: ki 专属技能目录
 
   const emit = (event: import("@ki/shared").AgentEvent): void => {
     process.stdout.write(JSON.stringify(event) + "\n");
@@ -113,6 +115,7 @@ async function main(): Promise<void> {
     gate,
     session,
     contextFilesContent: contextFiles.content,
+    skillsContent: formatSkillsForPrompt(skills),
     emit,
     thinkingLevel: args.thinking,
     contextWindow: resolveContextWindowWithCatalog(args.model, args.contextWindow),
@@ -126,11 +129,12 @@ async function main(): Promise<void> {
     getSession: () => loop.session,
     emit,
     contextWindow,
+    skills,
   });
 
   server.start();
   process.stderr.write(
-    `ki-kernel ready: workspace=${workspace} model=${args.model} thinking=${args.thinking} contextWindow=${contextWindow} session=${session?.sessionFile ?? "(无, 懒创建)"}\n`,
+    `ki-kernel ready: workspace=${workspace} model=${args.model} thinking=${args.thinking} contextWindow=${contextWindow} skills=${skills.length} session=${session?.sessionFile ?? "(无, 懒创建)"}\n`,
   );
 
   // 模型目录网络刷新 (KI_MODEL_CATALOG_URL): 非阻塞, 成功后更新 contextWindow 并通知前端

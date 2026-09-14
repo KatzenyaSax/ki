@@ -821,6 +821,84 @@ body {
 
 /* 输入框 */
 
+/* 命令补全菜单 (v2-③) */
+
+.command-menu {
+  background: var(--bg-raised);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  margin-bottom: 8px;
+  box-shadow: 0 4px 16px rgba(16, 40, 30, 0.08);
+  overflow: hidden;
+}
+
+.command-item {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 7px 14px;
+  cursor: pointer;
+}
+
+.command-item.active {
+  background: var(--accent-soft);
+}
+
+.command-name {
+  font-family: "Cascadia Code", Consolas, monospace;
+  font-size: 12.5px;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.command-desc {
+  font-size: 12px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 信息面板 (技能/命令列表) */
+
+.info-list {
+  max-height: 380px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.info-row {
+  border-bottom: 1px dashed var(--border);
+  padding-bottom: 8px;
+}
+
+.info-row:last-child {
+  border-bottom: none;
+}
+
+.info-name {
+  font-weight: 600;
+  font-size: 13.5px;
+}
+
+.info-badge {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-dim);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 8px;
+  margin-left: 8px;
+}
+
+.info-desc {
+  font-size: 12.5px;
+  color: var(--text-dim);
+  margin-top: 3px;
+}
+
 /* agent 状态提示条 (交互区与输入框之间) */
 
 .agent-status {

@@ -79,6 +79,11 @@ type Request =
   | { id: string; type: "resume"; sessionFile?: string }       // 缺省 = 最近会话 (R5-3)
   | { id: string; type: "list_sessions" }
   | { id: string; type: "delete_session"; sessionFile: string }
+  | { id: string; type: "list_workspaces" }                     // 全部历史工作空间 + 各自会话
+  | { id: string; type: "set_thinking"; level: ThinkingLevel } // 思考级别 (下次生成生效)
+  | { id: string; type: "list_skills" }                         // 技能清单 (渐进式披露 L1 展示面)
+  | { id: string; type: "invoke_skill"; name: string; task: string } // 手动调用技能 (/skill:xxx)
+  | { id: string; type: "compact" }                             // 手动压缩 (/compact)
 ```
 
 ## Response (内核→前端, 与 Request.id 关联)

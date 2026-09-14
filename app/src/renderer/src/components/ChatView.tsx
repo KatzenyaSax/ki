@@ -4,6 +4,7 @@ import remarkGfm from "remark-gfm";
 import type { SessionMessage, ToolName } from "@ki/shared";
 import type { KiApp, Notice, ToolCardState } from "../state.js";
 import { CodeBlock } from "./CodeBlock.js";
+import { buildCommands, parseCommand } from "../commands.js";
 
 /**
  * 聊天主视图 (R6-1 布局中部):
@@ -188,6 +189,54 @@ function AgentStatusBar({ state }: { state: { agentPhase: string; toolLabel: str
   );
 }
 
+// ============ 信息面板 (技能/命令列表, v2-③④) ============
+
+function InfoDialog({ app }: { app: KiApp }) {
+  const { state, openPanel } = app;
+  const panel = state.infoPanel;
+  if (!panel) return null;
+  const isSkills = panel === "skills";
+  const commands = buildCommands(app);
+  return (
+    <div className="dialog-backdrop" onClick={() => openPanel(null)}>
+      <div className="dialog" onClick={(e) => e.stopPropagation()}>
+        <div className="dialog-title">{isSkills ? "已加载技能" : "命令列表"}</div>
+        <div className="dialog-body info-list">
+          {isSkills ? (
+            state.skills.length === 0 ? (
+              <p className="dialog-summary">
+                （暂无技能）将技能放入 ~/.ki/skills/&lt;名&gt;/SKILL.md 或 &lt;工作目录&gt;/.ki/skills/&lt;名&gt;/SKILL.md
+              </p>
+            ) : (
+              state.skills.map((s) => (
+                <div key={s.name} className="info-row">
+                  <div className="info-name">
+                    {s.name}
+                    <span className="info-badge">{s.source === "project" ? "项目" : "全局"}</span>
+                  </div>
+                  <div className="info-desc">{s.description || "(无描述)"}</div>
+                </div>
+              ))
+            )
+          ) : (
+            commands.map((c) => (
+              <div key={c.name} className="info-row">
+                <div className="info-name">/{c.name}</div>
+                <div className="info-desc">{c.description}</div>
+              </div>
+            ))
+          )}
+        </div>
+        <div className="dialog-actions">
+          <button className="btn primary" onClick={() => openPanel(null)}>
+            关闭
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ============ 输入框 ============
 
 const THINKING_OPTIONS: { level: "off" | "low" | "medium" | "high" | "max"; label: string }[] = [
@@ -221,9 +270,16 @@ function estimateCost(model: string, u: { inputTokens: number; outputTokens: num
 function Composer({ app }: { app: KiApp }) {
   const { state, sendPrompt, interrupt, toggleSettings, setThinking } = app;
   const [text, setText] = useState("");
+  const [menuIndex, setMenuIndex] = useState(0);
+  const [menuDismissed, setMenuDismissed] = useState(false);
   const taRef = useRef<HTMLTextAreaElement>(null);
 
   const canSend = text.trim().length > 0 && !state.busy;
+
+  // 命令补全菜单 (v2-③): 输入 / 开头时展示匹配命令 (内置 + 技能)
+  const commands = buildCommands(app);
+  const showMenu = !menuDismissed && text.startsWith("/") && !text.includes(" ") && !text.includes("\n");
+  const filtered = showMenu ? commands.filter((c) => c.name.toLowerCase().startsWith(text.slice(1).toLowerCase())) : [];
 
   // pi 风格用量: ↑↓R W CH $ 为累计统计; 百分比为"最近一次调用的输入规模 / 窗口" (真实占用)
   const usage = state.usage;
@@ -238,17 +294,56 @@ function Composer({ app }: { app: KiApp }) {
 
   const submit = () => {
     if (state.busy) return;
-    if (!text.trim()) return;
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    // 命令路由 (v2-③): /xxx 不发 prompt, 走命令处理
+    if (trimmed.startsWith("/")) {
+      const parsed = parseCommand(trimmed);
+      const cmd = parsed ? commands.find((c) => c.name === parsed.name) : null;
+      if (cmd) {
+        setText("");
+        setMenuDismissed(false);
+        void cmd.run(parsed!.args);
+        return;
+      }
+      app.notify(`未知命令: ${trimmed.split(/\s/)[0]}（输入 /help 查看全部命令）`);
+      return;
+    }
     if (state.kernelStatus === "no_api_key") {
       toggleSettings(true);
       return;
     }
-    sendPrompt(text);
+    sendPrompt(trimmed);
     setText("");
     taRef.current?.focus();
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
+    if (filtered.length > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setMenuIndex((i) => (i + 1) % filtered.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setMenuIndex((i) => (i - 1 + filtered.length) % filtered.length);
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        const c = filtered[Math.min(menuIndex, filtered.length - 1)]!;
+        setText(`/${c.name} `);
+        setMenuIndex(0);
+        taRef.current?.focus();
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setMenuDismissed(true);
+        return;
+      }
+    }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       submit();
@@ -288,13 +383,35 @@ function Composer({ app }: { app: KiApp }) {
       <textarea
         ref={taRef}
         className="composer-input"
-        placeholder="描述你想做的事情，比如「帮我在项目里加一个读取配置的功能」"
+        placeholder="描述你想做的事情，输入 / 查看命令"
         value={text}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          setText(e.target.value);
+          setMenuDismissed(false);
+          setMenuIndex(0);
+        }}
         onKeyDown={onKeyDown}
         rows={Math.min(6, Math.max(2, text.split("\n").length))}
         autoFocus
       />
+      {filtered.length > 0 && (
+        <div className="command-menu">
+          {filtered.slice(0, 8).map((c, i) => (
+            <div
+              key={c.name}
+              className={`command-item${i === Math.min(menuIndex, filtered.length - 1) ? " active" : ""}`}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                setText(`/${c.name} `);
+                taRef.current?.focus();
+              }}
+            >
+              <span className="command-name">/{c.name}</span>
+              <span className="command-desc">{c.description.slice(0, 60)}</span>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="composer-bar">
         <span className="composer-tip">Enter 发送 · Shift+Enter 换行</span>
         {state.busy ? (
@@ -387,6 +504,7 @@ export function ChatView({ app }: { app: KiApp }) {
 
       <Composer app={app} />
       <ConfirmDialog app={app} />
+      <InfoDialog app={app} />
     </main>
   );
 }

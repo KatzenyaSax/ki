@@ -33,6 +33,8 @@ export interface AgentLoopOptions {
   gate: PermissionGate;
   session: Session | null;
   contextFilesContent: string; // AGENTS.md 拼接结果
+  /** 技能清单 (L1 渐进式披露, formatSkillsForPrompt 输出) */
+  skillsContent?: string;
   emit: (event: AgentEvent) => void;
   contextWindow?: number;
   /** 测试用: 覆盖默认轮次上限 (默认 MAX_TURNS=100) */
@@ -390,6 +392,7 @@ export class AgentLoop {
     const contextFiles = this.opts.contextFilesContent.trim()
       ? `\n\n<project_context>\n${this.opts.contextFilesContent.trim()}\n</project_context>`
       : "";
+    const skills = this.opts.skillsContent ?? "";
     return [
       "You are an expert coding assistant running inside ki, a desktop coding agent.",
       "You help users by reading files, executing commands, editing code, and writing new files.",
@@ -409,6 +412,7 @@ export class AgentLoop {
       "- Follow the user's language; summarize what you did when the task is done.",
       "- Only operate on files inside the working directory.",
       contextFiles,
+      skills,
       "",
       `Current working directory: ${this.opts.workspace.replace(/\\/g, "/")}`,
     ].join("\n");
@@ -474,10 +478,18 @@ export class AgentLoop {
 
   // ---- compaction (v2 渐进式): 工具结果驱逐 → 结构化归档 → 合并 → 兜底截断 ----
 
-  async #maybeCompact(): Promise<void> {
+  /** 手动压缩 (/compact): 跳过阈值判断执行渐进式压缩 */
+  async forceCompact(): Promise<void> {
+    if (!this.opts.session) return;
+    this.compactedThisTurn = false;
+    this.hasCompacted = false;
+    await this.#maybeCompact(true);
+  }
+
+  async #maybeCompact(force = false): Promise<void> {
     if (this.compactedThisTurn || this.hasCompacted) return;
     const window = this.opts.contextWindow ?? 200_000;
-    if (this.#estimateTokens() < window * COMPACT_THRESHOLD) return;
+    if (!force && this.#estimateTokens() < window * COMPACT_THRESHOLD) return;
 
     this.compactedThisTurn = true;
     this.hasCompacted = true;
