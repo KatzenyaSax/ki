@@ -47,8 +47,24 @@ export type SessionEntry =
     }
   // 上下文快照 (最近一次调用的输入规模, 用于"当前占用%"语义; 重放取最后一条)
   | { id: string; parentId?: string; ts: number; kind: "context"; input: number }
-  // 压缩摘要 (R3-3): 早期对话的结构化摘要 + 保留起点; LLM 视图从此截断, JSONL 全量保留
+  // 视图状态快照 (渐进式压缩: 结构化归档 + 工具结果驱逐边界; 重放取最后一条)
+  | {
+      id: string;
+      parentId?: string;
+      ts: number;
+      kind: "view_state";
+      archives: { from: number; to: number; text: string }[];
+      evictBefore: number;
+    }
+  // 旧格式兼容: 单条摘要 (重放时映射为 view_state)
   | { id: string; parentId?: string; ts: number; kind: "summary"; text: string; from: number };
+
+const placeholderFor = (tc: SessionToolCall): string => {
+  const p = (tc.params ?? {}) as Record<string, unknown>;
+  const target = String(p.path ?? p.command ?? p.pattern ?? p.name ?? "").slice(0, 80);
+  const size = tc.result ? ` ${tc.result.content.length} 字符` : "";
+  return `${tc.tool} ${target}${size}`;
+};
 
 export class Session {
   readonly sessionId: string;
@@ -62,9 +78,11 @@ export class Session {
   private usage: Usage = { inputTokens: 0, outputTokens: 0, cacheRead: 0, cacheWrite: 0 };
   /** 最近一次调用的输入规模 (context 快照, 最后一条生效) */
   private lastInput = 0;
-  /** 压缩摘要 (最后一条生效); from = 保留的消息起始下标 */
-  private summary: string | null = null;
-  private summaryFrom = 0;
+  /** 视图状态: 结构化归档条目 + 工具结果驱逐边界 (渐进式压缩) */
+  private viewState: { archives: { from: number; to: number; text: string }[]; evictBefore: number } = {
+    archives: [],
+    evictBefore: 0,
+  };
 
   private constructor(sessionFile: string, entries: SessionEntry[]) {
     this.sessionId = path.basename(sessionFile, ".jsonl");
@@ -170,23 +188,60 @@ export class Session {
     this.#append(entry);
   }
 
-  /** 设置压缩摘要: LLM 上下文视图 = [摘要, ...消息.from:]; JSONL 全量保留 (UI/导出不受影响) */
-  setSummary(text: string, from: number): void {
-    this.summary = text;
-    this.summaryFrom = Math.max(0, Math.min(from, this.messages.length));
-    const entry: SessionEntry = { id: newId(), ts: Date.now(), kind: "summary", text, from: this.summaryFrom };
+  /** 设置视图状态快照 (归档条目 + 驱逐边界; 写 JSONL, 重放取最后一条) */
+  setViewState(archives: { from: number; to: number; text: string }[], evictBefore: number): void {
+    this.viewState = {
+      archives,
+      evictBefore: Math.max(0, Math.min(evictBefore, this.messages.length)),
+    };
+    const entry: SessionEntry = { id: newId(), ts: Date.now(), kind: "view_state", archives: this.viewState.archives, evictBefore: this.viewState.evictBefore };
     this.#append(entry);
   }
 
-  getSummary(): { text: string; from: number } | null {
-    return this.summary ? { text: this.summary, from: this.summaryFrom } : null;
+  getViewState(): { archives: { from: number; to: number; text: string }[]; evictBefore: number } {
+    return { archives: [...this.viewState.archives], evictBefore: this.viewState.evictBefore };
   }
 
-  /** LLM 组装视图: 有摘要时 = 摘要 + 保留段 (v2 真视图截断); 无摘要 = 全量 */
+  /** 是否已有压缩视图 (归档或驱逐) */
+  hasViewState(): boolean {
+    return this.viewState.archives.length > 0 || this.viewState.evictBefore > 0;
+  }
+
+  /** LLM 组装视图 (渐进式压缩): 归档条目 + 保留段 + 旧工具结果驱逐为占位 */
   getContextMessages(): SessionMessage[] {
-    if (!this.summary) return this.messages;
-    const kept = this.messages.slice(this.summaryFrom);
-    return [{ id: "__summary__", role: "user", text: `[早期对话摘要]\n${this.summary}`, ts: 0 }, ...kept];
+    const { archives, evictBefore } = this.viewState;
+    const archivedTo = archives.length > 0 ? archives[archives.length - 1]!.to : 0;
+
+    // 基础: 归档合成条 + 保留段 (深拷贝保留段, 驱逐会在拷贝上改)
+    const base: SessionMessage[] = [];
+    if (archives.length > 0) {
+      base.push({
+        id: "__archives__",
+        role: "user",
+        text: `[早期对话归档]\n${archives.map((a) => a.text).join("\n\n")}`,
+        ts: 0,
+      });
+    }
+    for (const m of this.messages.slice(archivedTo)) {
+      base.push(structuredClone(m));
+    }
+
+    // 驱逐: messages 下标 < evictBefore 的助手消息的工具结果 → 占位
+    if (evictBefore > 0) {
+      for (let k = 0; k < base.length; k++) {
+        // base 下标 k 对应 messages 下标: k - (archives 有则 1) + archivedTo
+        const msgIdx = k - (archives.length > 0 ? 1 : 0) + archivedTo;
+        if (msgIdx >= evictBefore) break;
+        const msg = base[k]!;
+        if (msg.role !== "assistant") continue;
+        for (const tc of msg.toolCalls) {
+          if (tc.result && !tc.result.content.startsWith("[已驱逐]")) {
+            tc.result = { ...tc.result, content: `[已驱逐] ${placeholderFor(tc)} — 需要时重新读取` };
+          }
+        }
+      }
+    }
+    return base;
   }
 
   // ---- 读取 ----
@@ -266,9 +321,16 @@ export class Session {
         this.lastInput = entry.input; // 最后一条快照生效
         break;
       }
+      case "view_state": {
+        this.viewState = { archives: entry.archives, evictBefore: entry.evictBefore }; // 最后一条生效
+        break;
+      }
       case "summary": {
-        this.summary = entry.text; // 最后一条生效
-        this.summaryFrom = entry.from;
+        // 旧格式兼容: 单条摘要 → 归档条目
+        this.viewState = {
+          archives: [{ from: 0, to: entry.from, text: entry.text }],
+          evictBefore: entry.from,
+        };
         break;
       }
     }

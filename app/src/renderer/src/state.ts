@@ -223,9 +223,16 @@ export function reducer(state: UiState, action: Action): UiState {
         }
         case "compaction": {
           if (e.state === "started") {
-            return { ...state, notices: [...state.notices, notice("info", "对话已很长, AI 正在压缩早期内容 (原始记录仍保留)...")] };
+            return { ...state, notices: [...state.notices, notice("info", "对话已很长, AI 正在整理早期内容 (原始记录仍保留)...")] };
           }
-          const text = `📦 早期对话已压缩 (${e.foldedTurns ?? 0} 轮) — 原始记录仍保留`;
+          const text =
+            e.stage === "evicted"
+              ? `🧹 ${e.summary ?? "已清理旧工具结果"}`
+              : e.stage === "archived"
+                ? `📦 已归档早期对话 (${e.foldedTurns ?? 0} 轮) — 原始记录仍保留`
+                : e.stage === "merged"
+                  ? "📦 早期归档已合并为压缩摘要 — 原始记录仍保留"
+                  : `📦 早期内容已省略 (兜底截断) — 原始记录仍保留`;
           return { ...state, notices: [...state.notices, notice("compaction", text)] };
         }
         case "session_info":

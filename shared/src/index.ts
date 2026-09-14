@@ -53,8 +53,14 @@ export type AgentEvent =
   // 错误: 均为最终错误 (重试已在内核耗尽); UI 提供"重试" = 重发 prompt
   | { type: "error"; code: ErrorCode; message: string; retryable: boolean; turnId?: string }
 
-  // compaction (预告→开始→完成)
-  | { type: "compaction"; state: "started" | "completed"; foldedTurns?: number; summary?: string }
+  // compaction (预告→开始→完成; stage 标明渐进式阶段)
+  | {
+      type: "compaction";
+      state: "started" | "completed";
+      stage?: "evicted" | "archived" | "merged" | "truncated";
+      foldedTurns?: number;
+      summary?: string;
+    }
 
   // 会话信息变化 (含 token 用量, 供前端展示上下文占用)
   | {

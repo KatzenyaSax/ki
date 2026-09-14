@@ -257,90 +257,112 @@ test("loop: 系统提示词包含工具 snippet 与 XML 上下文文件", async 
   }
 });
 
-test("loop: 接近上限触发 compaction → 摘要生成 → LLM 视图截断 (R3-3)", async () => {
-  // 调用 1: 主循环 (usage 推高触发压缩); 调用 2: 摘要调用 (haiku); 调用 3: 主循环继续
-  const scenario: FakeStep[][] = [
-    [
-      { type: "tool_use", name: "ls", input: { path: "." } },
-      { type: "usage", usage: { inputTokens: 1800, outputTokens: 50 } },
-    ],
-    [{ type: "text", delta: "用户想了解项目结构，已查看目录列表。" }],
-    [{ type: "text", delta: "完成。" }],
-  ];
-  const h = makeLoop(new FakeProvider(scenario), { contextWindow: 2000 });
+test("loop: 渐进式压缩阶段 1 — 工具结果驱逐 (零 LLM 调用)", async () => {
+  // 场景: 旧的大工具结果落在驱逐区间 (最早的轮次), 最近的文本构成保留段
+  const h = makeLoop(new FakeProvider([[{ type: "text", delta: "好的" }]]), { contextWindow: 4000 });
   try {
-    await h.loop.runTurn("hi");
+    const s = h.session;
+    s.appendUser("第一轮: 看看代码");
+    s.appendAssistant("a1", "", [{ id: "c1", tool: "read", params: { path: "big.ts" }, summary: "读取 big.ts" }]);
+    s.appendToolResult("c1", "x".repeat(6000)); // 大工具结果 ≈ 1700 token (早期轮次)
+    s.appendUser("第二轮");
+    s.appendAssistant("a2", "y".repeat(6000), []); // 长文本保留段
+
+    await h.loop.runTurn("第三轮");
     const comp = h.events.ofType("compaction");
-    assert.equal(comp.length, 2); // started + completed
+    assert.equal(comp[0]!.state, "started");
     assert.equal(comp[1]!.state, "completed");
-    assert.equal(comp[1]!.summary, "早期内容已压缩为摘要");
-    // LLM 视图: 摘要作为最早消息
+    assert.equal(comp[1]!.stage, "evicted");
+    // 视图: 旧工具结果被占位, 对话文本保留
     const msgs = h.provider.lastRequest!.messages;
-    assert.ok(msgs[0]!.content[0]!.type === "text" && msgs[0]!.content[0]!.text.includes("[早期对话摘要]"));
-    assert.ok(msgs[0]!.content[0]!.text.includes("用户想了解项目结构"));
-    // 摘要持久化到会话
-    const s = h.session.getSummary();
-    assert.ok(s && s.text.includes("用户想了解项目结构"));
-    // 摘要调用使用了便宜模型 (haiku)
-    const summaryReq = h.provider.lastRequest!.model;
-    void summaryReq;
+    const flat = JSON.stringify(msgs);
+    assert.ok(flat.includes("[已驱逐]"), "旧工具结果应被驱逐");
+    assert.ok(flat.includes("第一轮: 看看代码"), "对话文本应保留");
+    // 持久化: 重放后驱逐状态保持
+    const { Session } = await import("../session/session.js");
+    const reopened = Session.open(s.sessionFile);
+    assert.ok(reopened.hasViewState());
+    assert.ok(reopened.getContextMessages().some((m) => JSON.stringify(m).includes("[已驱逐]")));
   } finally {
     cleanupTempDir(h.dir);
   }
 });
 
-test("loop: 摘要失败 → 兜底截断 (R3-4), 视图仍截断", async () => {
-  // 摘要调用 tools 为空 — 用这个特征抛错模拟摘要失败
-  class FailSummarizerProvider extends FakeProvider {
+test("loop: 渐进式压缩阶段 2 — 驱逐不够 → 结构化归档 (haiku)", async () => {
+  // 全文本历史 (无工具结果可驱逐) → 触发归档调用; 调用顺序: 归档 → 主循环
+  const h = makeLoop(
+    new FakeProvider([[{ type: "text", delta: "轮次 1: 意图=看看代码; 动作=read 1 次; 结论=已了解结构; 文件=big.ts" }], [{ type: "text", delta: "好的" }]]),
+    { contextWindow: 3000 },
+  );
+  try {
+    const s = h.session;
+    s.appendUser("第一轮");
+    s.appendAssistant("a1", "z".repeat(8000), []); // 超长文本, 无工具结果
+
+    await h.loop.runTurn("第二轮");
+    const comp = h.events.ofType("compaction");
+    assert.equal(comp[1]!.stage, "archived");
+    assert.ok(comp[1]!.summary!.includes("归档"));
+    // 视图: 归档条作为最早消息
+    const msgs = h.provider.lastRequest!.messages;
+    assert.ok(msgs[0]!.content[0]!.type === "text" && msgs[0]!.content[0]!.text.includes("[早期对话归档]"));
+    assert.ok(msgs[0]!.content[0]!.text.includes("意图=看看代码"));
+    assert.ok(s.hasViewState());
+  } finally {
+    cleanupTempDir(h.dir);
+  }
+});
+
+test("loop: 渐进式压缩 — 归档失败 → 兜底截断 (R3-4)", async () => {
+  class FailArchiveProvider extends FakeProvider {
     override async *stream(req: import("../provider/types.js").StreamRequest): AsyncIterable<import("../provider/types.js").ProviderEvent> {
-      if (req.tools.length === 0) {
-        throw new ProviderError("api", "summary failed", false);
-      }
+      if (req.tools.length === 0) throw new ProviderError("api", "archive failed", false);
       yield* super.stream(req);
     }
   }
-  const scenario: FakeStep[][] = [
-    [
-      { type: "tool_use", name: "ls", input: { path: "." } },
-      { type: "usage", usage: { inputTokens: 1800, outputTokens: 50 } },
-    ],
-    [{ type: "text", delta: "完成。" }],
-  ];
-  const h = makeLoop(new FailSummarizerProvider(scenario), { contextWindow: 2000 });
+  const h = makeLoop(new FailArchiveProvider([[{ type: "text", delta: "好的" }]]), { contextWindow: 3000 });
   try {
-    await h.loop.runTurn("hi");
+    const s = h.session;
+    s.appendUser("第一轮");
+    s.appendAssistant("a1", "z".repeat(8000), []);
+
+    await h.loop.runTurn("第二轮");
     const comp = h.events.ofType("compaction");
-    assert.equal(comp[1]!.summary, "早期内容已省略 (兜底截断)");
-    // 视图仍截断: 摘要占位作为最早消息
+    assert.equal(comp[1]!.stage, "truncated");
+    // 视图仍截断且不崩溃
     const msgs = h.provider.lastRequest!.messages;
-    assert.ok(msgs[0]!.content[0]!.type === "text" && msgs[0]!.content[0]!.text.includes("[早期对话摘要]"));
-    // 不崩溃, 正常完成
+    assert.ok(msgs[0]!.content[0]!.type === "text" && msgs[0]!.content[0]!.text.includes("[早期对话归档]"));
     assert.equal(h.events.ofType("error").length, 0);
   } finally {
     cleanupTempDir(h.dir);
   }
 });
 
-test("loop: 摘要持久化 — 重放后视图恢复 (重启不重复压缩)", async () => {
-  const scenario: FakeStep[][] = [
-    [
-      { type: "tool_use", name: "ls", input: { path: "." } },
-      { type: "usage", usage: { inputTokens: 1800, outputTokens: 50 } },
-    ],
-    [{ type: "text", delta: "摘要文本。" }],
-    [{ type: "text", delta: "完成。" }],
-  ];
-  const h = makeLoop(new FakeProvider(scenario), { contextWindow: 2000 });
+test("session: 旧 summary 条目兼容 → 映射为归档视图", async () => {
+  const { Session } = await import("../session/session.js");
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const dir = (await import("../test-utils.js")).makeTempDir();
   try {
-    await h.loop.runTurn("hi");
-    // 重放 (模拟重启)
-    const { Session } = await import("../session/session.js");
-    const reopened = Session.open(h.session.sessionFile);
-    const s = reopened.getSummary();
-    assert.ok(s && s.text.includes("摘要文本"));
-    const ctx = reopened.getContextMessages();
-    assert.ok(ctx[0]!.role === "user" && ctx[0]!.text.includes("[早期对话摘要]"));
+    const file = path.join(dir, "old.jsonl");
+    // 模拟旧版本会话文件: meta + user + assistant + summary(旧格式)
+    const lines = [
+      JSON.stringify({ id: "m", ts: 1, kind: "meta", title: "旧会话" }),
+      JSON.stringify({ id: "u1", ts: 2, kind: "user", text: "旧问题" }),
+      JSON.stringify({ id: "a1", ts: 3, kind: "assistant", text: "旧回答", toolUses: [] }),
+      JSON.stringify({ id: "s", ts: 4, kind: "summary", text: "旧摘要内容", from: 2 }),
+      JSON.stringify({ id: "u2", ts: 5, kind: "user", text: "新问题" }),
+    ];
+    fs.writeFileSync(file, lines.join("\n") + "\n", "utf8");
+    const s = Session.open(file);
+    assert.ok(s.hasViewState());
+    const ctx = s.getContextMessages();
+    assert.equal(ctx[0]!.role, "user");
+    assert.ok(ctx[0]!.text.includes("[早期对话归档]") && ctx[0]!.text.includes("旧摘要内容"));
+    // from=2 → 保留 messages[2:] = [u2]
+    assert.ok(ctx.some((m) => m.role === "user" && m.text === "新问题"));
+    cleanupTempDir(dir);
   } finally {
-    cleanupTempDir(h.dir);
+    cleanupTempDir(dir);
   }
 });
