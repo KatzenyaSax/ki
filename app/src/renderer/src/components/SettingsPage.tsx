@@ -50,6 +50,21 @@ function pairsToText(pairs: Record<string, string> | undefined): string {
     .join("\n");
 }
 
+/** 从名称生成可读 id (决定工具名前缀 mcp__<id>__tool); 无 ASCII 可用字符时回退随机 id */
+function slugMcpId(name: string, existing: McpServerConfig[]): string {
+  const base = name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^[-_]+|[-_]+$/g, "")
+    .slice(0, 32);
+  if (!base) return newMcpId();
+  let candidate = base;
+  let n = 1;
+  while (existing.some((c) => c.id === candidate)) candidate = `${base}-${++n}`;
+  return candidate;
+}
+
 function autoMcpName(transport: McpTransport, command: string, url: string): string {
   if (transport === "stdio") {
     const file = command.trim().split(/[\\/]/).pop() ?? "MCP";
@@ -318,8 +333,12 @@ export function SettingsPage({ app }: { app: KiApp }) {
 
   const saveMcp = (cfg: McpServerConfig) => {
     const exists = mcpConfigs.some((x) => x.id === cfg.id);
-    const next = exists ? mcpConfigs.map((x) => (x.id === cfg.id ? cfg : x)) : [...mcpConfigs, cfg];
-    saveMcpServers(next);
+    if (exists) {
+      saveMcpServers(mcpConfigs.map((x) => (x.id === cfg.id ? cfg : x)));
+    } else {
+      // 新建: id 用名称 slug (工具名可读, 如 mcp__filesystem__read_file); 编辑不改 id (避免工具名漂移)
+      saveMcpServers([...mcpConfigs, { ...cfg, id: slugMcpId(cfg.name, mcpConfigs) }]);
+    }
     setEditingMcp(null);
   };
 

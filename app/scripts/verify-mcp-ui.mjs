@@ -197,6 +197,7 @@ async function main() {
     check("保存后进入配置 (settings.json)", settings.mcpServers?.length === 2, `数量=${settings.mcpServers?.length}`);
     const saved = settings.mcpServers.find((s) => s.name === "Smoke");
     check("配置内容正确 (transport/command/args)", saved?.transport === "stdio" && saved?.command === process.execPath, JSON.stringify(saved));
+    check("新建 id 用名称 slug (工具名可读)", saved?.id === "smoke", `id=${saved?.id}`);
 
     // 删除服务器
     await cdp.eval(`window.confirm = () => true`);
