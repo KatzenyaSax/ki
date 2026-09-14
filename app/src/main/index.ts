@@ -4,13 +4,30 @@ import fs from "node:fs";
 import os from "node:os";
 import { KernelHost } from "./kernel-host.js";
 import type { KiSettings, ProviderConfig } from "../shared/bridge.js";
+import type { McpServerConfig } from "@ki/shared";
 
 /**
  * Electron 主进程: 窗口 + 内核子进程托管 + IPC 桥。
  * 渲染进程只通过 preload (window.ki) 与主进程通信 (contextIsolation)。
  */
 
-const settingsFile = (): string => path.join(os.homedir(), ".ki", "settings.json");
+/** ki 配置根目录: 默认 ~/.ki (KI_HOME 可覆盖, 供验收脚本/测试隔离环境) */
+const kiHome = (): string => process.env.KI_HOME ?? path.join(os.homedir(), ".ki");
+
+const settingsFile = (): string => path.join(kiHome(), "settings.json");
+
+/** MCP 服务器配置文件 (内核 --mcp-config 读取; 设置变更时同步写入) */
+const mcpConfigFile = (): string => path.join(kiHome(), "mcp-servers.json");
+
+function writeMcpConfig(servers: McpServerConfig[] | undefined): void {
+  try {
+    const file = mcpConfigFile();
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(servers ?? [], null, 2), "utf8");
+  } catch (err) {
+    console.error(`[ki-main] 写入 MCP 配置失败: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
 
 /** 当前生效的模型配置 */
 export function activeProvider(s: KiSettings): ProviderConfig | undefined {
@@ -79,6 +96,7 @@ function startKernel(): void {
   if (!workspace) return; // 尚无工作目录时不启动内核
   const s = loadSettings();
   const p: Partial<ProviderConfig> = activeProvider(s) ?? {};
+  writeMcpConfig(s.mcpServers); // 内核 --mcp-config 读取 (首启也保证文件存在)
   host.start({
     workspace,
     apiKey: p.apiKey ?? s.apiKey, // 旧字段兼容
@@ -87,6 +105,7 @@ function startKernel(): void {
     contextWindow: p.contextWindow ?? s.contextWindow,
     thinkingLevel: s.thinkingLevel,
     tavilyApiKey: s.tavilyApiKey,
+    mcpConfigPath: mcpConfigFile(),
   });
 }
 
@@ -139,6 +158,11 @@ ipcMain.handle("settings:set", (_e, s: Partial<KiSettings>) => {
   const before = activeProvider(loadSettings());
   const merged = { ...loadSettings(), ...s };
   saveSettings(merged);
+  // MCP 服务器变更: 写配置文件 + 向运行中的内核热更新 (不重启, 不打断当前会话)
+  if (s.mcpServers !== undefined) {
+    writeMcpConfig(merged.mcpServers);
+    host.send({ type: "set_mcp_servers", servers: merged.mcpServers ?? [] });
+  }
   if (s.workspace !== undefined && s.workspace !== workspace) {
     workspace = s.workspace;
     if (workspace) startKernel();
@@ -150,7 +174,7 @@ ipcMain.handle("settings:set", (_e, s: Partial<KiSettings>) => {
     s.model !== undefined ||
     s.baseUrl !== undefined ||
     s.contextWindow !== undefined ||
-    s.tavilyApiKey !== undefined
+    s.tavilyApiKey !== undefined // 注意: mcpServers 不在此列 — 它走 set_mcp_servers 热更新, 不重启内核
   ) {
     // 当前生效配置的内核参数变化 → 重启内核
     const after = activeProvider(merged);

@@ -7,6 +7,8 @@ import { findWorkspaceDir, listAllWorkspaces } from "../session/session.js";
 import type { Session } from "../session/session.js";
 import type { Skill } from "../skills/skills.js";
 import { toSkillInfos } from "../skills/skills.js";
+import type { McpManager } from "../mcp/manager.js";
+import type { McpServerConfig } from "@ki/shared";
 import fs from "node:fs";
 
 /**
@@ -44,6 +46,8 @@ export interface RpcServerDeps {
   contextWindow: number;
   /** 已扫描的技能清单 (v2-④) */
   skills?: Skill[];
+  /** MCP 管理器 (v2-② Part2) */
+  mcp?: McpManager;
 }
 
 /** 技能调用 prompt (/skill:xxx 语义 A: 展开指令, 模型自己 read SKILL.md 全文) */
@@ -202,6 +206,27 @@ export class RpcServer {
       case "compact": {
         respond();
         await this.deps.loop.forceCompact();
+        return;
+      }
+      case "list_mcp": {
+        respond({ servers: this.deps.mcp?.list() ?? [] });
+        return;
+      }
+      case "set_mcp_servers": {
+        const { servers } = msg as { servers?: unknown };
+        if (!Array.isArray(servers)) {
+          fail("api", "servers 必须是数组");
+          return;
+        }
+        // 立即响应当前快照; 连接/断开过程通过 mcp_status 事件持续上报
+        respond({ servers: this.deps.mcp?.list() ?? [] });
+        void this.deps.mcp?.apply(servers as McpServerConfig[]);
+        return;
+      }
+      case "mcp_reconnect": {
+        const { serverId } = msg as { serverId?: string };
+        respond({ servers: this.deps.mcp?.list() ?? [] });
+        void this.deps.mcp?.reconnect(serverId);
         return;
       }
       case "delete_workspace": {

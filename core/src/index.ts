@@ -8,4 +8,7 @@ export type { Tool, ToolContext, ToolResult } from "./tools/index.js";
 export { Session, SessionManager, listAllWorkspaces, findWorkspaceDir } from "./session/session.js";
 export type { SessionEntry, SessionSummary } from "./session/session.js";
 export { loadContextFiles } from "./context/agents.js";
+export { McpManager } from "./mcp/manager.js";
+export { McpClient } from "./mcp/client.js";
+export type { McpToolDef, McpCallResult } from "./mcp/client.js";
 export { RpcServer } from "./rpc/server.js";

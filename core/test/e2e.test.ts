@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { makeTempDir, cleanupTempDir } from "../src/test-utils.js";
+import { makeTempDir, cleanupTempDir, sleep } from "../src/test-utils.js";
 
 /**
  * E2E: 以子进程方式启动 ki-kernel (KI_PROVIDER=fake), 走真实 JSONL RPC 全链路。
@@ -11,16 +12,17 @@ import { makeTempDir, cleanupTempDir } from "../src/test-utils.js";
  */
 
 const KERNEL = path.join(path.dirname(fileURLToPath(import.meta.url)), "../src/bin/ki-kernel.ts");
+const MCP_FIXTURE = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures/mcp-echo-server.mjs");
 
 interface WireMessage {
   type: string;
   [key: string]: unknown;
 }
 
-function spawnKernel(workspace: string, sessionsDir?: string): ChildProcess {
+function spawnKernel(workspace: string, sessionsDir?: string, extraArgs: string[] = []): ChildProcess {
   return spawn(
     process.execPath,
-    ["--import", "tsx", KERNEL, "--mode", "rpc", "--workspace", workspace, "--no-planning"],
+    ["--import", "tsx", KERNEL, "--mode", "rpc", "--workspace", workspace, "--no-planning", ...extraArgs],
     {
       env: {
         ...process.env,
@@ -185,6 +187,89 @@ test("E2E: 子进程 RPC 全链路 + 懒创建会话 + resume 同一会话", asy
     assert.equal(hello2[0]!.sessionFile, sessionFile);
     kernel2.stdin!.end();
     await waitExit(kernel2);
+  } finally {
+    cleanupTempDir(dir);
+  }
+});
+
+// ---- v2-② Part2: MCP 配置加载 + 状态查询 + 热更新 ----
+
+interface McpInfoWire {
+  id: string;
+  name: string;
+  state: string;
+  toolCount: number;
+  toolNames?: string[];
+  error?: string;
+}
+
+/** 轮询 list_mcp 直到某服务器达到目标状态 (避开事件时序竞态) */
+async function pollMcpState(kernel: ChildProcess, id: string, state: string): Promise<McpInfoWire> {
+  for (let i = 0; i < 60; i++) {
+    const rid = `mcp-poll-${i}`;
+    send(kernel, { id: rid, type: "list_mcp" });
+    const lines = await collectUntil(kernel, (m) => m.type === "response" && m.id === rid, 5000);
+    const resp = lines.find((m) => m.id === rid) as { data?: { servers?: McpInfoWire[] } };
+    const found = resp.data?.servers?.find((s) => s.id === id);
+    if (found?.state === state) return found;
+    await sleep(100);
+  }
+  throw new Error(`MCP 服务器 ${id} 未达到状态 ${state}`);
+}
+
+test("E2E: --mcp-config 加载 MCP 服务器 + list_mcp + set_mcp_servers 热更新", async () => {
+  const dir = makeTempDir();
+  try {
+    const mcpFile = path.join(dir, "mcp.json");
+    fs.writeFileSync(
+      mcpFile,
+      JSON.stringify([
+        { id: "echo-server", name: "Echo", transport: "stdio", command: process.execPath, args: [MCP_FIXTURE], enabled: true },
+      ]),
+    );
+    const kernel = spawnKernel(dir, path.join(dir, "sessions"), ["--mcp-config", mcpFile]);
+    await collectUntil(kernel, (m) => m.type === "hello");
+    send(kernel, { type: "hello_ack", version: "1.0" });
+
+    // 启动时连接: connected + 工具已挂载 (带 mcp__ 前缀)
+    const connected = await pollMcpState(kernel, "echo-server", "connected");
+    assert.equal(connected.toolCount, 6);
+    assert.ok(connected.toolNames?.includes("mcp__echo-server__echo"));
+
+    // 热更新: 停用 → 状态 disabled 且推送 mcp_status 事件
+    const waitDisabled = collectUntil(
+      kernel,
+      (m) =>
+        m.type === "mcp_status" &&
+        Array.isArray(m.servers) &&
+        (m.servers as McpInfoWire[]).some((s) => s.id === "echo-server" && s.state === "disabled"),
+      15_000,
+    );
+    send(kernel, {
+      id: "u1",
+      type: "set_mcp_servers",
+      servers: [
+        { id: "echo-server", name: "Echo", transport: "stdio", command: process.execPath, args: [MCP_FIXTURE], enabled: false },
+      ],
+    });
+    await collectUntil(kernel, (m) => m.type === "response" && m.id === "u1");
+    await waitDisabled;
+    const disabled = await pollMcpState(kernel, "echo-server", "disabled");
+    assert.equal(disabled.toolCount, 0);
+
+    // 重新启用 (热更新) → 恢复 connected
+    send(kernel, {
+      id: "u2",
+      type: "set_mcp_servers",
+      servers: [
+        { id: "echo-server", name: "Echo", transport: "stdio", command: process.execPath, args: [MCP_FIXTURE], enabled: true },
+      ],
+    });
+    await collectUntil(kernel, (m) => m.type === "response" && m.id === "u2");
+    await pollMcpState(kernel, "echo-server", "connected");
+
+    kernel.stdin!.end();
+    await waitExit(kernel);
   } finally {
     cleanupTempDir(dir);
   }

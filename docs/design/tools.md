@@ -1,4 +1,4 @@
-# 工具系统设计 (v2-②, Part 1 IMPLEMENTED)
+# 工具系统设计 (v2-②, Part 1 + Part 2 IMPLEMENTED)
 
 ## 内置工具清单 (9 个)
 
@@ -33,3 +33,49 @@ TAVILY_API_KEY 存在 → Tavily (api.tavily.com)
 
 - 单元: edit 多处替换 (原子性: 一处失败全部不写), 白名单 20 断言, htmlToText 净化 — 42 测试全过
 - 真实 API 冒烟: web_search (Bing) → web_fetch 阅读 → 回答; bash 白名单免确认
+
+---
+
+# Part 2: MCP (Model Context Protocol)
+
+> 目标: 接入外部工具生态 (stdio 本地进程 + 远程 HTTP/SSE), 设置页可视化管理。
+> 不引入官方 SDK — 自研最小客户端 (只做 tools 能力), 零新依赖。
+
+## 架构
+
+```
+core/src/mcp/
+  jsonrpc.ts        JSON-RPC 2.0 基座 (id 自增/pending/超时/中断) + SseParser
+  transport_stdio.ts  spawn 本地进程, JSONL 分帧 (Windows .cmd/.bat 经 cmd.exe)
+  transport_http.ts   Streamable HTTP (2025-03-26+): POST + JSON/SSE 响应, session id 回传
+  transport_sse.ts    旧版 HTTP+SSE (2024-11-05): endpoint 发现 + 流式响应
+  client.ts         握手 (initialize → notifications/initialized) → tools/list (分页) → tools/call
+  manager.ts        配置 diff/热更新 + 工具包装 + 状态快照
+```
+
+## 工具映射与权限
+
+- 命名: `mcp__<服务器id>__<工具名>` (清洗为 `[A-Za-z0-9_-]`, 截断 64 字符, 前缀/工具名双重去重)
+- 只读判定: 工具 `annotations.readOnlyHint === true` **或** 服务器配置开启了「免确认」→ 自动执行; 否则走确认弹窗
+- 调用结果: MCP content 数组 → 纯文本; 图片/音频/资源只给占位描述 (base64 不塞入上下文); `isError` 映射为卡片 ❌
+- 支持 `notifications/tools/list_changed` → 自动刷新工具清单
+
+## 进程与生命周期
+
+- 内核启动参数 `--mcp-config <path>` 读取服务器列表 (桌面端把 settings.mcpServers 同步写入 `~/.ki/mcp-servers.json`)
+- **热更新不重启**: 设置页保存 → 主进程 `set_mcp_servers` RPC → Manager diff (新增连接/变更重连/删除断开) → `mcp_status` 事件回推 UI
+- 服务器连接失败不上抛内核: 状态置 `error` + message, 其余服务器与内置工具不受影响
+- 退出清理: 父进程 stdin 关闭 / SIGINT / SIGTERM → 杀 stdio 子进程 (Windows 用 `taskkill /T /F` 杀进程树, 防 npx 包装泄漏)
+
+## 协议增补 (v0.2)
+
+- 事件: `mcp_status { servers: McpServerInfo[] }` (state: disabled/connecting/connected/error, toolCount, error?)
+- 请求: `list_mcp` | `set_mcp_servers { servers }` | `mcp_reconnect { serverId? }`
+
+## 验证
+
+- 单元 (8 项): 假 stdio fixture 服务器 (握手/清单/调用/env 传递/错误标记/名字清洗), 本地 node:http 假服务器覆盖 Streamable HTTP (JSON + SSE 响应体) 与旧版 SSE, Manager 热更新/失败隔离/只读判定
+- E2E: `--mcp-config` 启动加载 + `list_mcp` 轮询至 connected + `set_mcp_servers` 停用/启用热更新 (无重启)
+- UI 验收 (CDP 驱动真实 Electron, 隔离 KI_HOME/KI_SESSIONS_DIR, 不烧 token): `npm run verify:mcp-ui -w @ki/app` — 11/11 (区块渲染/实时状态/停用↔启用热更新/表单切换/增删/双配置落盘)
+- 真实服务器冒烟: `npm run mcp:smoke -w @ki/core -- npx -y @modelcontextprotocol/server-everything`
+  → 7.2s 连接, 13 工具 (readOnlyHint 正确识别), echo 调用成功

@@ -31,6 +31,8 @@ export interface KernelStartOptions {
   thinkingLevel?: ThinkingLevel;
   /** Tavily 搜索 API key (v2) */
   tavilyApiKey?: string;
+  /** MCP 服务器配置文件路径 (内核 --mcp-config 读取) */
+  mcpConfigPath?: string;
 }
 
 export class KernelHost {
@@ -77,6 +79,7 @@ export class KernelHost {
       ...(opts.contextWindow ? ["--context-window", String(opts.contextWindow)] : []),
       ...(opts.thinkingLevel ? ["--thinking", opts.thinkingLevel] : []),
       ...(opts.tavilyApiKey ? ["--tavily-key", opts.tavilyApiKey] : []),
+      ...(opts.mcpConfigPath ? ["--mcp-config", opts.mcpConfigPath] : []),
     ];
     let args: string[];
     let cwd: string;

@@ -59,10 +59,31 @@ type AgentEvent =
       summary?: string;
     }
 
-  // 会话信息变化 (标题/文件)
-  | { type: "session_info"; sessionId: string; title: string; sessionFile: string }
+  // 会话信息变化 (标题/文件/token 用量)
+  | { type: "session_info"; sessionId: string; title: string; sessionFile: string;
+      usage?: Usage; lastInput?: number; contextWindow?: number }
+
+  // MCP 服务器状态变化 (v2-② Part2; 连接/断开/工具数)
+  | { type: "mcp_status"; servers: McpServerInfo[] }
 
 type Usage = { inputTokens: number; outputTokens: number; cacheRead?: number; cacheWrite?: number }
+
+// MCP 服务器配置 (settings.mcpServers 持久化; 内核 --mcp-config 读取 / set_mcp_servers 热更新)
+type McpServerConfig = {
+  id: string; name: string;
+  transport: "stdio" | "http" | "sse";   // 本地进程 / Streamable HTTP / 旧版 HTTP+SSE
+  command?: string; args?: string[]; env?: Record<string, string>;  // stdio
+  url?: string; headers?: Record<string, string>;                   // 远程
+  autoApprove?: boolean;  // 该服务器工具免确认 (默认 false)
+  enabled: boolean;
+}
+
+// 运行状态 (内核 → 前端)
+type McpServerInfo = {
+  id: string; name: string; transport: string;
+  state: "disabled" | "connecting" | "connected" | "error";
+  toolCount: number; toolNames?: string[]; error?: string;
+}
 type ErrorCode = "auth" | "rate_limit" | "network" | "api" | "tool" | "internal"
 ```
 
@@ -84,6 +105,9 @@ type Request =
   | { id: string; type: "list_skills" }                         // 技能清单 (渐进式披露 L1 展示面)
   | { id: string; type: "invoke_skill"; name: string; task: string } // 手动调用技能 (/skill:xxx)
   | { id: string; type: "compact" }                             // 手动压缩 (/compact)
+  | { id: string; type: "list_mcp" }                           // MCP 服务器状态
+  | { id: string; type: "set_mcp_servers"; servers: McpServerConfig[] } // 热更新 (连接/断开 diff, 不重启)
+  | { id: string; type: "mcp_reconnect"; serverId?: string }   // 重连 (缺省 = 全部)
 ```
 
 ## Response (内核→前端, 与 Request.id 关联)

@@ -26,7 +26,8 @@
 ┌──────────▼─────────────────────────────────────┐
 │  core/  内核 (纯TS, 零 UI 依赖, 可 headless)      │
 │   agent/   loop.ts  events.ts  system.ts         │
-│   tools/   read/write/edit/bash + grep/find/ls   │
+│   tools/   内置工具: 文件读写 / 搜索 / 网络      │
+│   mcp/     MCP 外部工具 (stdio / HTTP / SSE)     │
 │   perm/    分层权限门 (只读自动/写操作确认)        │
 │   provider/ Anthropic 适配器 (抽象层保留)         │
 │   session/  JSONL 持久化 + resume                │
@@ -42,7 +43,8 @@
 |---|---|---|
 | **agent/loop** | 消息组装 → 调 LLM → 执行工具 → 循环，直到无工具调用 | `prompt(userMsg) → AsyncIterable<AgentEvent>` |
 | **agent/events** | `agent_start` / `message_delta` / `tool_call` / `tool_result` / `done` / `error` / `confirm_request` / `interrupt` | 前端唯一数据来源 |
-| **tools/** | 每个工具 = `{name, schema, execute()}` | 只读：read/grep/find/ls；写：write/edit/bash |
+| **tools/** | 每个工具 = `{name, schema, execute()}` | 只读：read/grep/find/ls/web_fetch/web_search；写：write/edit/bash |
+| **mcp/** | MCP 客户端（自研最小实现，无官方 SDK）：JSON-RPC 基座 + 三种传输；管理器做配置 diff/热更新与工具包装 `mcp__server__tool` | 远程/本地服务器 → AgentLoop 动态工具集 |
 | **perm/** | 分层权限门：只读自动放行，写操作/bash 发 `confirm_request`，支持会话级放行 | 挂在 tool 执行链上 |
 | **provider/** | LLM 适配器，统一流式 + tool calling 协议 | `stream({system, messages, tools})` |
 | **session/** | 消息历史 JSONL 持久化，resume；渐进式压缩（驱逐/归档/合并，v2 含） | 线性数组，树/分支是 v2 |
@@ -75,4 +77,4 @@
 - ✅ **④ Skill 支持 + ③ 斜杠命令**: ki 专属技能目录（项目级覆盖全局），渐进式披露（L1 清单注入 → 模型按需 read）；统一命令系统（UI 本地命令 + 内核 RPC 命令 + 动态 skill:xxx），输入 / 触发补全菜单。细节: docs/design/skills-and-commands.md。
 - ✅ **多模型配置**: settings 从单配置升级为 `providers[]` + `activeProviderId`（每套: name/apiKey/baseUrl/model/contextWindow）；`contextWindow` 从全局下沉到 per-provider；旧单配置自动迁移；`/model` 打开配置选择面板（点击切换+内核重启）。
 - ✅ **② 工具系统 Part 1**: web_fetch + web_search（Tavily→Bing→DDG 后端链）+ edit 多处替换 + bash 只读命令白名单（动态权限）。细节: docs/design/tools.md。
-- ⏳ 待办: ② 工具系统 Part 2 — MCP（stdio + 远程, 设置页 UI）
+- ✅ **② 工具系统 Part 2 (MCP)**: 自研最小 MCP 客户端（stdio + Streamable HTTP + 旧版 SSE，只做 tools 能力，零新依赖）；工具映射 `mcp__server__tool` + `readOnlyHint`/免确认权限策略；`--mcp-config` 启动加载 + `set_mcp_servers` 热更新（不重启内核）+ `mcp_status` 事件；设置页 MCP 区块 + `/mcp` 命令；51 测试 + 真实 server-everything 冒烟。细节: docs/design/tools.md Part 2。

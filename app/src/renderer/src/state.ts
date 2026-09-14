@@ -2,6 +2,8 @@ import { useEffect, useReducer, useRef, useCallback } from "react";
 import type {
   AgentEvent,
   ConfirmDecision,
+  McpServerConfig,
+  McpServerInfo,
   Response,
   SessionMessage,
   SkillInfo,
@@ -76,6 +78,8 @@ export interface UiState {
   workspaces: WorkspaceSummary[];
   /** 已加载技能 (v2-④) */
   skills: SkillInfo[];
+  /** MCP 服务器状态 (v2-② Part2; 内核 mcp_status 事件驱动) */
+  mcpServers: McpServerInfo[];
   /** 信息面板: 技能/命令列表/模型选择 (v2-③④) */
   infoPanel: "skills" | "help" | "providers" | null;
   /** 切换工作空间后待恢复的会话文件; "new" = 开新会话 */
@@ -116,6 +120,7 @@ const initialState: UiState = {
   thinkingMap: {},
   workspaces: [],
   skills: [],
+  mcpServers: [],
   infoPanel: null,
   pendingResume: null,
 };
@@ -129,6 +134,7 @@ export type Action =
   | { type: "settings-loaded"; settings: KiSettings }
   | { type: "workspaces"; workspaces: WorkspaceSummary[] }
   | { type: "skills"; skills: SkillInfo[] }
+  | { type: "mcp-servers"; servers: McpServerInfo[] }
   | { type: "info-panel"; panel: "skills" | "help" | "providers" | null }
   | { type: "workspace-switching"; path: string; resume?: string | null }
   | { type: "workspace-switched" }
@@ -258,6 +264,8 @@ export function reducer(state: UiState, action: Action): UiState {
             lastInput: e.lastInput ?? state.lastInput,
             contextWindow: e.contextWindow ?? state.contextWindow,
           };
+        case "mcp_status":
+          return { ...state, mcpServers: e.servers };
         default:
           return state;
       }
@@ -272,6 +280,7 @@ export function reducer(state: UiState, action: Action): UiState {
               sessions?: SessionListItem[];
               workspaces?: WorkspaceSummary[];
               skills?: SkillInfo[];
+              servers?: McpServerInfo[];
             }
           | undefined;
         if (data?.session) {
@@ -292,6 +301,7 @@ export function reducer(state: UiState, action: Action): UiState {
         if (data?.sessions) return { ...state, sessions: data.sessions };
         if (data?.workspaces) return { ...state, workspaces: data.workspaces };
         if (data?.skills) return { ...state, skills: data.skills };
+        if (data?.servers) return { ...state, mcpServers: data.servers };
         return state;
       }
       return { ...state, notices: [...state.notices, notice("error", `请求失败: ${msg.error.message}`)] };
@@ -319,6 +329,9 @@ export function reducer(state: UiState, action: Action): UiState {
 
     case "skills":
       return { ...state, skills: action.skills };
+
+    case "mcp-servers":
+      return { ...state, mcpServers: action.servers };
 
     case "info-panel":
       return { ...state, infoPanel: action.panel };
@@ -399,6 +412,10 @@ export interface KiApp {
   setActiveProvider: (id: string) => void;
   /** 保存配置列表 (设置页) */
   saveProviders: (providers: ProviderConfig[], activeProviderId?: string) => void;
+  /** 保存 MCP 服务器列表 (v2-② Part2; 主进程热更新内核, 不重启) */
+  saveMcpServers: (servers: McpServerConfig[]) => void;
+  /** 重连 MCP 服务器 (缺省 = 全部) */
+  reconnectMcp: (id?: string) => void;
   /** 本地提示条 */
   notify: (text: string) => void;
   refreshWorkspaces: () => void;
@@ -445,6 +462,7 @@ export function useKiApp(): KiApp {
           request("list_sessions");
           request("list_workspaces");
           request("list_skills");
+          request("list_mcp");
           resumed = true;
         }
         // 切换完成后删除旧工作空间 (RPC 保护: 不允许删活动空间)
@@ -587,6 +605,19 @@ export function useKiApp(): KiApp {
     [],
   );
 
+  /** 保存 MCP 服务器 (主进程写配置 + set_mcp_servers 热更新; 状态由 mcp_status 事件回推) */
+  const saveMcpServers = useCallback(
+    (servers: McpServerConfig[]) => {
+      void window.ki.setSettings({ mcpServers: servers }).then(() => {
+        void window.ki.getSettings().then((s) => dispatch({ type: "settings-loaded", settings: s }));
+      });
+    },
+    [],
+  );
+
+  /** MCP 重连 (缺省全部) */
+  const reconnectMcp = useCallback((id?: string) => request("mcp_reconnect", id ? { serverId: id } : {}), [request]);
+
   const notify = useCallback(
     (text: string) => dispatch({ type: "notice", notice: notice("info", text) }),
     [],
@@ -645,5 +676,5 @@ export function useKiApp(): KiApp {
     [switchWorkspace, request, refreshWorkspaces, refreshSettings],
   );
 
-  return { state, send, request, confirm, sendPrompt, interrupt, refreshSessions, newSession, resumeSession, deleteSession, setAutoApprove, dismissNotice, toggleSettings, refreshSettings, setThinking, invokeSkill, compact, openPanel, notify, setActiveProvider, saveProviders, refreshWorkspaces, switchWorkspace, createWorkspace, newSessionIn, deleteWorkspace };
+  return { state, send, request, confirm, sendPrompt, interrupt, refreshSessions, newSession, resumeSession, deleteSession, setAutoApprove, dismissNotice, toggleSettings, refreshSettings, setThinking, invokeSkill, compact, openPanel, notify, setActiveProvider, saveProviders, saveMcpServers, reconnectMcp, refreshWorkspaces, switchWorkspace, createWorkspace, newSessionIn, deleteWorkspace };
 }

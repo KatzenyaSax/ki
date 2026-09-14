@@ -34,6 +34,40 @@ export type ToolStatus = "queued" | "waiting_confirm" | "running" | "done" | "fa
 /** 思考级别 (pi 同款): 控制 extended thinking 预算 */
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
+// ============ MCP (v2-② Part2: Model Context Protocol) ============
+
+/** MCP 传输方式: stdio=本地进程; http=Streamable HTTP (2025 规范); sse=旧版 HTTP+SSE (2024-11-05) */
+export type McpTransport = "stdio" | "http" | "sse";
+
+/** MCP 服务器配置 (设置页持久化; 内核按此连接) */
+export interface McpServerConfig {
+  id: string;
+  name: string;
+  transport: McpTransport;
+  // ---- stdio ----
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  // ---- http / sse ----
+  url?: string;
+  headers?: Record<string, string>;
+  /** 该服务器的工具免确认 (默认 false: 走权限门确认) */
+  autoApprove?: boolean;
+  enabled: boolean;
+}
+
+/** MCP 服务器运行状态 (内核 → 前端, mcp_status 事件) */
+export interface McpServerInfo {
+  id: string;
+  name: string;
+  transport: McpTransport;
+  state: "disabled" | "connecting" | "connected" | "error";
+  toolCount: number;
+  /** 工具原名清单 (展示/调试用) */
+  toolNames?: string[];
+  error?: string;
+}
+
 // ============ AgentEvent (内核→前端, 单向推送) ============
 
 export type AgentEvent =
@@ -82,7 +116,10 @@ export type AgentEvent =
       /** 最近一次调用的输入规模 (百分比语义) */
       lastInput?: number;
       contextWindow?: number;
-    };
+    }
+
+  // MCP 服务器状态变化 (连接/断开/工具数; 前端设置页展示)
+  | { type: "mcp_status"; servers: McpServerInfo[] };
 
 // ============ Request (前端→内核) ============
 
@@ -100,7 +137,10 @@ export type Request =
   | { id: string; type: "invoke_skill"; name: string; task: string } // 手动调用技能 (/skill:xxx)
   | { id: string; type: "compact" } // 手动压缩上下文 (/compact)
   | { id: string; type: "delete_workspace"; workspace: string } // 删除整个工作空间 (全部会话)
-  | { id: string; type: "delete_session"; sessionFile: string };
+  | { id: string; type: "delete_session"; sessionFile: string }
+  | { id: string; type: "list_mcp" } // MCP 服务器状态
+  | { id: string; type: "set_mcp_servers"; servers: McpServerConfig[] } // 热更新 MCP 配置 (连接/断开 diff)
+  | { id: string; type: "mcp_reconnect"; serverId?: string }; // 重连某服务器 (缺省 = 全部)
 
 export type ConfirmDecision = "allow" | "reject" | "allow_session";
 

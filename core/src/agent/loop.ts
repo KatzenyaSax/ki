@@ -107,6 +107,11 @@ export class AgentLoop {
     this.thinkingLevel = level;
   }
 
+  /** MCP: 动态工具集热更新 (内置 + MCP 全量替换; 下个 LLM 调用生效) */
+  setTools(tools: Tool[]): void {
+    this.opts.tools = tools;
+  }
+
   /** 上下文窗口 (模型目录网络刷新后更新) */
   setContextWindow(n: number): void {
     this.opts.contextWindow = n;

@@ -50,6 +50,11 @@ export function buildCommands(app: KiApp): Command[] {
       run: () => app.toggleSettings(true),
     },
     {
+      name: "mcp",
+      description: "MCP 服务器（查看状态 / 添加，在设置页）",
+      run: () => app.toggleSettings(true),
+    },
+    {
       name: "skills",
       description: "查看已加载技能",
       run: () => app.openPanel("skills"),

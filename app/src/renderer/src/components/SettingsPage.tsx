@@ -1,14 +1,16 @@
 import { useState } from "react";
+import type { McpServerConfig, McpTransport } from "@ki/shared";
 import type { KiApp } from "../state.js";
 import { activeProviderOf } from "../state.js";
 import type { ProviderConfig } from "../../../shared/bridge.js";
 
 /**
- * 设置页 (v2 多配置): 模型配置列表 (选中/编辑/删除/添加) + 内核状态。
- * 每套配置: name / apiKey / baseUrl / model / contextWindow。
+ * 设置页 (v2): 模型配置列表 (选中/编辑/删除/添加) + MCP 服务器 (v2-② Part2) + 内核状态。
+ * MCP 保存后由主进程热更新内核 (set_mcp_servers), 不重启、不打断会话。
  */
 
 const newId = () => `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+const newMcpId = () => `mcp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
 const autoName = (p: { baseUrl?: string; model?: string }): string => {
   if (p.baseUrl) {
@@ -20,6 +22,186 @@ const autoName = (p: { baseUrl?: string; model?: string }): string => {
   }
   return p.model ?? "默认配置";
 };
+
+// ============ MCP (v2-② Part2) ============
+
+const TRANSPORT_LABEL: Record<McpTransport, string> = {
+  stdio: "本地命令",
+  http: "远程 HTTP",
+  sse: "远程 SSE",
+};
+
+/** "KEY=VALUE" 多行 → 对象 (空行/注释跳过; 无有效行返回 undefined) */
+function parsePairs(text: string): Record<string, string> | undefined {
+  const out: Record<string, string> = {};
+  for (const line of text.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq <= 0) continue;
+    out[trimmed.slice(0, eq).trim()] = trimmed.slice(eq + 1).trim();
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function pairsToText(pairs: Record<string, string> | undefined): string {
+  return Object.entries(pairs ?? {})
+    .map(([k, v]) => `${k}=${v}`)
+    .join("\n");
+}
+
+function autoMcpName(transport: McpTransport, command: string, url: string): string {
+  if (transport === "stdio") {
+    const file = command.trim().split(/[\\/]/).pop() ?? "MCP";
+    return file.replace(/\.(cmd|exe|bat|com)$/i, "");
+  }
+  try {
+    return new URL(url.trim()).host || url.trim();
+  } catch {
+    return "MCP";
+  }
+}
+
+function McpForm({
+  initial,
+  onSave,
+  onCancel,
+  onDelete,
+}: {
+  initial: McpServerConfig;
+  onSave: (cfg: McpServerConfig) => void;
+  onCancel: () => void;
+  onDelete?: () => void;
+}) {
+  const [name, setName] = useState(initial.name ?? "");
+  const [transport, setTransport] = useState<McpTransport>(initial.transport ?? "stdio");
+  const [command, setCommand] = useState(initial.command ?? "");
+  const [argsText, setArgsText] = useState((initial.args ?? []).join("\n"));
+  const [envText, setEnvText] = useState(pairsToText(initial.env));
+  const [url, setUrl] = useState(initial.url ?? "");
+  const [headersText, setHeadersText] = useState(pairsToText(initial.headers));
+  const [autoApprove, setAutoApprove] = useState(initial.autoApprove === true);
+  const [enabled, setEnabled] = useState(initial.enabled !== false);
+
+  const isStdio = transport === "stdio";
+  const invalid = isStdio ? !command.trim() : !url.trim();
+
+  const save = () => {
+    if (invalid) return;
+    const args = argsText
+      .split("\n")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    onSave({
+      id: initial.id,
+      name: name.trim() || autoMcpName(transport, command, url),
+      transport,
+      command: isStdio ? command.trim() : undefined,
+      args: isStdio && args.length > 0 ? args : undefined,
+      env: isStdio ? parsePairs(envText) : undefined,
+      url: isStdio ? undefined : url.trim(),
+      headers: isStdio ? undefined : parsePairs(headersText),
+      autoApprove,
+      enabled,
+    });
+  };
+
+  return (
+    <div className="settings-section">
+      <h2>{initial.command === undefined && initial.url === undefined ? "添加 MCP 服务器" : "编辑 MCP 服务器"}</h2>
+      <p className="settings-hint">
+        MCP（Model Context Protocol）服务器为 ki 提供外部工具，连接成功后自动出现在对话中。
+      </p>
+      <label className="field">
+        <span>名称（留空自动生成）</span>
+        <input type="text" value={name} placeholder="如：文件系统 / 数据库" onChange={(e) => setName(e.target.value)} spellCheck={false} />
+      </label>
+      <label className="field">
+        <span>连接方式</span>
+        <select value={transport} onChange={(e) => setTransport(e.target.value as McpTransport)}>
+          <option value="stdio">本地命令（stdio，如 npx / python 启动的服务器）</option>
+          <option value="http">远程 HTTP（Streamable HTTP）</option>
+          <option value="sse">远程 SSE（旧版 HTTP+SSE）</option>
+        </select>
+      </label>
+
+      {isStdio ? (
+        <>
+          <label className="field">
+            <span>命令</span>
+            <input type="text" value={command} placeholder="如：npx / uvx / python" onChange={(e) => setCommand(e.target.value)} spellCheck={false} />
+          </label>
+          <label className="field">
+            <span>参数（每行一个）</span>
+            <textarea
+              className="field-textarea"
+              value={argsText}
+              placeholder={"-y\n@modelcontextprotocol/server-filesystem\nC:\\项目目录"}
+              onChange={(e) => setArgsText(e.target.value)}
+              spellCheck={false}
+              rows={4}
+            />
+          </label>
+          <label className="field">
+            <span>环境变量（每行 KEY=VALUE，可选）</span>
+            <textarea
+              className="field-textarea"
+              value={envText}
+              placeholder={"API_KEY=xxx"}
+              onChange={(e) => setEnvText(e.target.value)}
+              spellCheck={false}
+              rows={3}
+            />
+          </label>
+        </>
+      ) : (
+        <>
+          <label className="field">
+            <span>URL</span>
+            <input type="text" value={url} placeholder="https://example.com/mcp" onChange={(e) => setUrl(e.target.value)} spellCheck={false} />
+          </label>
+          <label className="field">
+            <span>请求头（每行 KEY=VALUE，可选 — 如 Authorization 等）</span>
+            <textarea
+              className="field-textarea"
+              value={headersText}
+              placeholder={"Authorization=Bearer xxx"}
+              onChange={(e) => setHeadersText(e.target.value)}
+              spellCheck={false}
+              rows={3}
+            />
+          </label>
+        </>
+      )}
+
+      <label className="field-check">
+        <input type="checkbox" checked={autoApprove} onChange={(e) => setAutoApprove(e.target.checked)} />
+        <span>此服务器的工具免确认（默认：每次调用都询问）</span>
+      </label>
+      <label className="field-check">
+        <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+        <span>启用此服务器</span>
+      </label>
+
+      <div className="settings-actions">
+        <button className="btn primary" onClick={save} disabled={invalid}>
+          保存
+        </button>
+        <button className="btn ghost" onClick={onCancel}>
+          取消
+        </button>
+        {onDelete && (
+          <button className="btn danger" onClick={onDelete}>
+            删除此服务器
+          </button>
+        )}
+      </div>
+      {invalid && <p className="settings-hint">{isStdio ? "请填写启动命令" : "请填写 URL"}</p>}
+    </div>
+  );
+}
+
+// ============ 模型配置 ============
 
 function ProviderForm({
   initial,
@@ -91,10 +273,11 @@ function ProviderForm({
 }
 
 export function SettingsPage({ app }: { app: KiApp }) {
-  const { state, toggleSettings, saveProviders, setActiveProvider } = app;
+  const { state, toggleSettings, saveProviders, setActiveProvider, saveMcpServers, reconnectMcp } = app;
   const providers = state.settings.providers ?? [];
   const active = activeProviderOf(state.settings);
   const [editing, setEditing] = useState<ProviderConfig | null>(null);
+  const [editingMcp, setEditingMcp] = useState<McpServerConfig | null>(null);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<"ok" | "fail" | null>(null);
 
@@ -128,6 +311,45 @@ export function SettingsPage({ app }: { app: KiApp }) {
     setEditing(null);
   };
 
+  // ---- MCP ----
+
+  const mcpConfigs = state.settings.mcpServers ?? [];
+  const liveOf = (id: string) => state.mcpServers.find((s) => s.id === id);
+
+  const saveMcp = (cfg: McpServerConfig) => {
+    const exists = mcpConfigs.some((x) => x.id === cfg.id);
+    const next = exists ? mcpConfigs.map((x) => (x.id === cfg.id ? cfg : x)) : [...mcpConfigs, cfg];
+    saveMcpServers(next);
+    setEditingMcp(null);
+  };
+
+  const deleteMcp = (id: string) => {
+    const name = mcpConfigs.find((p) => p.id === id)?.name ?? id;
+    if (!window.confirm(`删除 MCP 服务器「${name}」？`)) return;
+    saveMcpServers(mcpConfigs.filter((p) => p.id !== id));
+    setEditingMcp(null);
+  };
+
+  const toggleMcp = (cfg: McpServerConfig) => {
+    saveMcpServers(mcpConfigs.map((x) => (x.id === cfg.id ? { ...x, enabled: !x.enabled } : x)));
+  };
+
+  const mcpStatusText = (cfg: McpServerConfig): { text: string; cls: string } => {
+    if (!cfg.enabled) return { text: "已停用", cls: "disabled" };
+    const live = liveOf(cfg.id);
+    if (!live) return { text: "等待内核…", cls: "pending" };
+    switch (live.state) {
+      case "connected":
+        return { text: `✅ 已连接 · ${live.toolCount} 个工具`, cls: "connected" };
+      case "connecting":
+        return { text: "⏳ 连接中…", cls: "connecting" };
+      case "error":
+        return { text: `❌ ${live.error ?? "连接失败"}`, cls: "error" };
+      default:
+        return { text: "已停用", cls: "disabled" };
+    }
+  };
+
   if (editing) {
     return (
       <main className="settings">
@@ -139,6 +361,22 @@ export function SettingsPage({ app }: { app: KiApp }) {
         </header>
         <div className="settings-body">
           <ProviderForm initial={editing} onSave={saveProvider} onCancel={() => setEditing(null)} onDelete={() => deleteProvider(editing.id)} />
+        </div>
+      </main>
+    );
+  }
+
+  if (editingMcp) {
+    return (
+      <main className="settings">
+        <header className="chat-header">
+          <span className="chat-title">设置</span>
+          <button className="btn ghost small" onClick={() => setEditingMcp(null)}>
+            ← 返回
+          </button>
+        </header>
+        <div className="settings-body">
+          <McpForm initial={editingMcp} onSave={saveMcp} onCancel={() => setEditingMcp(null)} onDelete={() => deleteMcp(editingMcp.id)} />
         </div>
       </main>
     );
@@ -193,6 +431,63 @@ export function SettingsPage({ app }: { app: KiApp }) {
             </button>
             {testResult === "ok" && <span className="test-ok">✓ 连接正常</span>}
             {testResult === "fail" && <span className="test-fail">✗ 连接失败，请检查配置</span>}
+          </div>
+        </section>
+
+        <section className="settings-section">
+          <h2>MCP 服务器</h2>
+          <p className="settings-hint">
+            连接外部工具服务器（MCP 协议）— 连接成功后其工具会自动出现在对话中，调用前默认询问你。
+          </p>
+          {mcpConfigs.length === 0 && <p className="settings-hint">还没有 MCP 服务器 — 点击下方「添加服务器」。</p>}
+          <div className="provider-list">
+            {mcpConfigs.map((cfg) => {
+              const status = mcpStatusText(cfg);
+              const live = liveOf(cfg.id);
+              return (
+                <div key={cfg.id} className="provider-item mcp-item">
+                  <div className="provider-main">
+                    <div className="provider-name">
+                      {cfg.name || cfg.id} <span className="info-badge">{TRANSPORT_LABEL[cfg.transport] ?? cfg.transport}</span>
+                      {cfg.autoApprove && <span className="info-badge">免确认</span>}
+                    </div>
+                    <div className="provider-meta" title={live?.toolNames?.join(", ") ?? ""}>
+                      {cfg.transport === "stdio"
+                        ? `$ ${[cfg.command, ...(cfg.args ?? [])].join(" ")}`
+                        : cfg.url ?? ""}
+                      {" · "}
+                      <span className={`mcp-state ${status.cls}`}>{status.text}</span>
+                    </div>
+                  </div>
+                  <div className="mcp-actions">
+                    {cfg.enabled && (
+                      <button className="btn ghost small" onClick={() => reconnectMcp(cfg.id)} title="重新连接">
+                        重连
+                      </button>
+                    )}
+                    <button className="btn ghost small" onClick={() => toggleMcp(cfg)}>
+                      {cfg.enabled ? "停用" : "启用"}
+                    </button>
+                    <button className="btn ghost small" onClick={() => setEditingMcp(cfg)}>
+                      编辑
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <div className="settings-actions">
+            <button
+              className="btn primary"
+              onClick={() => setEditingMcp({ id: newMcpId(), name: "", transport: "stdio", enabled: true })}
+            >
+              ＋ 添加服务器
+            </button>
+            {mcpConfigs.length > 0 && (
+              <button className="btn ghost" onClick={() => reconnectMcp()}>
+                全部重连
+              </button>
+            )}
           </div>
         </section>
 

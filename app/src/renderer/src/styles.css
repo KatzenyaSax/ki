@@ -1244,6 +1244,38 @@ body {
   border-color: var(--accent);
 }
 
+.field-textarea {
+  width: 100%;
+  background: var(--bg-input);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  color: var(--text);
+  padding: 10px 12px;
+  font-size: 13px;
+  font-family: inherit;
+  outline: none;
+  resize: vertical;
+}
+
+.field-textarea:focus {
+  border-color: var(--accent);
+}
+
+.field-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.field-check input {
+  width: auto;
+  margin: 0;
+}
+
 .onboarding-hint {
   margin-top: 12px;
   font-size: 12px;
@@ -1312,6 +1344,39 @@ body {
   color: var(--text-dim);
   font-size: 12.5px;
   margin-top: 8px;
+}
+
+/* MCP 服务器列表 (v2-② Part2) */
+
+.mcp-item {
+  cursor: default;
+}
+
+.mcp-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.mcp-state {
+  font-weight: 500;
+}
+
+.mcp-state.connected {
+  color: var(--green);
+}
+
+.mcp-state.connecting,
+.mcp-state.pending {
+  color: var(--yellow);
+}
+
+.mcp-state.error {
+  color: var(--red);
+}
+
+.mcp-state.disabled {
+  color: var(--text-dim);
 }
 
 .kernel-status-chip {

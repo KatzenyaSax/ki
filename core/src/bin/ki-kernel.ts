@@ -4,6 +4,7 @@
  * v1 只支持 rpc 模式 (DECIDED #4/#5: 桌面子进程 RPC)。
  */
 import path from "node:path";
+import fs from "node:fs";
 import { AgentLoop } from "../agent/loop.js";
 import { AnthropicProvider } from "../provider/anthropic.js";
 import { FakeProvider, FAKE_SCENARIOS } from "../provider/fake.js";
@@ -14,6 +15,7 @@ import { PermissionGate } from "../perm/gate.js";
 import { SessionManager } from "../session/session.js";
 import { loadContextFiles } from "../context/agents.js";
 import { scanSkills, formatSkillsForPrompt } from "../skills/skills.js";
+import { McpManager } from "../mcp/manager.js";
 import { RpcServer } from "../rpc/server.js";
 
 interface Args {
@@ -25,6 +27,8 @@ interface Args {
   thinking: ThinkingLevel;
   contextWindow?: number;
   tavilyKey?: string;
+  /** MCP 服务器配置文件 (JSON 数组; 桌面端 settings 同步写入) */
+  mcpConfig?: string;
 }
 
   /** 按模型目录解析: 显式设置 > 远程目录 > 内置目录 > 默认 (pi 同款机制) */
@@ -70,6 +74,9 @@ function parseArgs(argv: string[]): Args {
       case "--tavily-key":
         args.tavilyKey = next();
         break;
+      case "--mcp-config":
+        args.mcpConfig = next();
+        break;
     }
   }
   return args;
@@ -112,6 +119,14 @@ async function main(): Promise<void> {
     process.stdout.write(JSON.stringify(event) + "\n");
   };
 
+  // MCP (v2-② Part2): 内置工具 + 动态 MCP 工具; 状态/工具变化实时推送事件
+  const mcp = new McpManager({
+    baseTools: builtinTools,
+    onToolsChanged: (tools) => loop.setTools(tools),
+    onStatus: (servers) => emit({ type: "mcp_status", servers }),
+    log: (line) => process.stderr.write(`ki-mcp ${line}\n`),
+  });
+
   const gate = new PermissionGate(); // 占位: 实际确认由 loop 每次 check 注入 (#confirm)
 
   const loop = new AgentLoop({
@@ -137,12 +152,37 @@ async function main(): Promise<void> {
     emit,
     contextWindow,
     skills,
+    mcp,
   });
 
   server.start();
   process.stderr.write(
     `ki-kernel ready: workspace=${workspace} model=${args.model} thinking=${args.thinking} contextWindow=${contextWindow} skills=${skills.length} session=${session?.sessionFile ?? "(无, 懒创建)"}\n`,
   );
+
+  // MCP 配置加载 (非阻塞; 失败不影响内核启动)
+  if (args.mcpConfig) {
+    try {
+      const raw = fs.readFileSync(args.mcpConfig, "utf8").replace(/^\uFEFF/, "");
+      const configs = JSON.parse(raw) as import("@ki/shared").McpServerConfig[];
+      if (Array.isArray(configs) && configs.length > 0) {
+        process.stderr.write(`ki-kernel: 加载 ${configs.length} 个 MCP 服务器配置\n`);
+        void mcp.apply(configs.filter((c) => c && typeof c.id === "string"));
+      }
+    } catch (err) {
+      process.stderr.write(`ki-kernel: MCP 配置读取失败: ${err instanceof Error ? err.message : String(err)}\n`);
+    }
+  }
+
+  // 退出清理: 父进程关闭 stdin / 信号 / 正常退出 → 杀掉 MCP 子进程 (防泄漏)
+  const shutdown = (): void => {
+    mcp.close();
+    process.exit(0);
+  };
+  process.stdin.on("end", shutdown);
+  process.stdin.on("close", shutdown);
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
 
   // 模型目录网络刷新 (KI_MODEL_CATALOG_URL): 非阻塞, 成功后更新 contextWindow 并通知前端
   if (process.env.KI_MODEL_CATALOG_URL) {

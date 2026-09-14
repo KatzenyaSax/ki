@@ -1,4 +1,4 @@
-import type { ThinkingLevel } from "@ki/shared";
+import type { McpServerConfig, ThinkingLevel } from "@ki/shared";
 
 /**
  * 渲染进程 ↔ 主进程 桥接类型 (preload contextBridge 暴露 window.ki)。
@@ -27,6 +27,8 @@ export interface KiSettings {
   thinkingLevel?: ThinkingLevel;
   /** Tavily 搜索 API key (v2: 配置后用 Tavily, 否则 DuckDuckGo 免 key) */
   tavilyApiKey?: string;
+  /** MCP 服务器列表 (v2-② Part2: 内核启动时连接, 保存后热更新) */
+  mcpServers?: McpServerConfig[];
   workspace?: string | null;
   // ---- 旧版单配置字段 (仅迁移读, 迁移后删除) ----
   apiKey?: string;

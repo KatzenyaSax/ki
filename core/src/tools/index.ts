@@ -41,7 +41,7 @@ export function summarizeToolCall(tool: ToolName, params: unknown): string {
       // MCP 工具: mcp__server__tool
       if (String(tool).startsWith("mcp__")) {
         const parts = String(tool).split("__");
-        return `MCP 工具 ${parts[1] ?? ""}: ${parts.slice(2).join("__")}`;
+        return `MCP 工具「${parts[1] ?? ""}」: ${parts.slice(2).join("__")}`;
       }
       return `执行工具 ${tool}`;
   }
