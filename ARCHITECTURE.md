@@ -45,18 +45,18 @@
 | **tools/** | 每个工具 = `{name, schema, execute()}` | 只读：read/grep/find/ls；写：write/edit/bash |
 | **perm/** | 分层权限门：只读自动放行，写操作/bash 发 `confirm_request`，支持会话级放行 | 挂在 tool 执行链上 |
 | **provider/** | LLM 适配器，统一流式 + tool calling 协议 | `stream({system, messages, tools})` |
-| **session/** | 消息历史 JSONL 持久化，resume；compaction 摘要压缩（v1 含） | 线性数组，树/分支是 v2 |
+| **session/** | 消息历史 JSONL 持久化，resume；渐进式压缩（驱逐/归档/合并，v2 含） | 线性数组，树/分支是 v2 |
 | **context/** | AGENTS.md/CLAUDE.md 从工作目录向上查找并拼进 system prompt | — |
 | **rpc/** | 内核子进程入口：stdio JSONL 协议（读请求、发事件） | `ki-kernel --mode rpc` |
 
 ## v1 交付物清单（MVP）
 
-- [x] **内核**: agent loop + Anthropic 流式/tool calling + 7 工具 + 权限门 + session JSONL + AGENTS.md + compaction 兜底截断（摘要路径 TODO）
+- [x] **内核**: agent loop + Anthropic 流式/tool calling + 7 工具 + 权限门 + session JSONL + AGENTS.md + 渐进式压缩（v2: 驱逐→归档→合并→兼容旧摘要）
 - [x] **RPC**: 内核子进程入口 (ki-kernel --mode rpc) + JSONL 协议（hello/prompt/confirm/interrupt/session 管理）
 - [x] **桌面 App**: Electron + React — 聊天界面（流式 markdown、工具卡片状态流转）、确认弹窗、会话侧边栏、设置页（API key/模型/测试连接）、工作目录选择、Onboarding 引导、崩溃自动重启
 - [x] **小白体验**: 大白话确认文案、每步可视化、"本次会话自动允许"状态条
 - [x] **打包分发**: esbuild 内核单文件 + electron-builder NSIS 安装包 (`app/release/ki Setup 0.1.0.exe`, ~80MB)
-- [ ] **收尾项**: markdown 代码高亮 (shiki)✅、应用图标、compaction 摘要路径 (haiku)
+- [ ] **收尾项**: markdown 代码高亮 (shiki)✅、应用图标、渐进式压缩已完成✅
 
 ## 决策记录
 
@@ -68,3 +68,8 @@
 6. **权限 = 分层策略** — 只读自动；write/edit/bash 确认弹窗；会话级放行开关。
 7. **v1 只实现 Anthropic 适配器** — Provider 抽象保留；OpenAI 兼容层是后续最优先补的适配器。
 8. **渲染层 = React** — chat/markdown/高亮生态最全，参照 Claude Desktop/Codex 的实现基础。
+
+## V2 进度
+
+- ✅ **① 渐进式压缩**（上下文系统）: 工具结果驱逐（零 LLM，内容替换非删消息）→ 结构化归档（按轮次）→ 合并 → 免底截断。参考 Claude Code 多机制设计但未照搬（Microcompact 绑定 Anthropic 私有能力已舍弃）。视图状态 `view_state` 快照持久化，旧 `summary` 条目自动兼容。细节: docs/design/agent-loop.md R3-3/R3-4。
+- ⏳ 待办: ④ skill 支持 → ③ 斜杠命令 → ② 工具系统 + MCP

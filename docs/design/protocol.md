@@ -50,8 +50,14 @@ type AgentEvent =
   // 错误: 均为最终错误 (重试已在内核耗尽, R2-2); UI 提供"重试"= 重发 prompt
   | { type: "error"; code: ErrorCode; message: string; retryable: boolean; turnId?: string }
 
-  // compaction (R3: 预告→开始→完成)
-  | { type: "compaction"; state: "started" | "completed"; foldedTurns?: number; summary?: string }
+  // compaction (R3: 预告→开始→完成; v2 渐进式: stage 标明阶段)
+  | {
+      type: "compaction";
+      state: "started" | "completed";
+      stage?: "evicted" | "archived" | "merged" | "truncated";
+      foldedTurns?: number;
+      summary?: string;
+    }
 
   // 会话信息变化 (标题/文件)
   | { type: "session_info"; sessionId: string; title: string; sessionFile: string }
