@@ -53,13 +53,13 @@
 - **兑底**: 摘要失败/被中断 → 回退截断（摘要占位文本"早期对话内容已省略（摘要生成失败）"），视图同样截断，对话可继续。
 - **时机**: 压缩只在回合边界执行（工具结果回填后、下次 LLM 调用前），绝不在流式生成中途插入；摘要调用可被用户中断。
 
-## V2-④: 计划模式 (IMPLEMENTED)
+## V2-④: 计划模式 (IMPLEMENTED → REMOVED)
 
-- **流程**: 每轮 prompt → 轻量计划调用（`tools: []`、thinking off、默认主模型可配 `plannerModel`）→ 输出分步计划或"无需计划" → 需要计划时发 `plan_proposed` 等待确认 → 确认后计划作为 assistant 消息落盘 + 注入系统提示（"已确认计划 — 严格按步骤执行"）→ 主循环执行。
-- **拒绝**: `plan_confirm {approved:false}` → emit interrupted, 本轮终止。计划调用失败 → 静默跳过（不阻塞任务）。
-- **开关**: 内核 `--no-planning` 关闭 (E2E/测试用); 应用默认开启。
-- **评估**: 9 任务集双模式对比均 9/9 (100%); 计划模式下 multi-file 12.3s vs 基线 10.2s (成本约 +2s/任务, 计划调用)。
-- **任务集教训**: eval 的 multi-file 首次误报 — fixture 中 server.ts 引用 config 变量 (改配置源即生效, 模型行为正确), 修正为两处硬编码后通过。评估任务设计需真实反映"需要多步修改"的场景。
+- **已实现后移除**（产品决策）：与 SOTA 模型的 thinking 职责重复（强模型在思考中已内含规划），且额外调用对 token 成本不友好。
+- **移除范围**：内核代码（`#doPlan/#streamPlan`、`planningMode/plannerModel`、`--planning-mode/--no-planning` 参数）、协议（`plan_delta/plan_complete/set_planning`、`SessionMessage.plan`）、UI（计划折叠块、footer 计划开关）全部删除。
+- **保留**: thinking 模式（模型原生参数，成本/质量旋钮，默认 medium）。
+- **历史评估数据**: 9 任务双模式对比均 9/9（无差异证据）；计划成本 +2s/任务。
+- **教训**: 为弱模型设计的“强制规划”机制对 SOTA 模型是冗余；功能堆叠前先用评估证明增量价值。
 
 ## R4-1: 确认弹窗语义 (DECIDED)
 

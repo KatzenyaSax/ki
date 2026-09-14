@@ -37,7 +37,6 @@ function makeLoop(
     contextFilesContent: "",
     // 注意: 必须用包装函数, 让 waitFor 的 push 替换在调用时生效
     emit: (e) => events.push(e),
-    planningMode: "off", // 计划模式默认关闭 (专项测试单独开启), 保持现有场景简单
     ...opts,
   });
   return { loop, events, session, dir, provider: provider as FakeProvider };
@@ -238,100 +237,6 @@ test("loop: 思考过程增量 → thinking_delta 事件", async () => {
   }
 });
 
-test("loop: 计划模式 — 流式出计划, 完成落盘 + 注入执行 (v2-④)", async () => {
-  // 调用 1: 计划调用 (流式); 调用 2: 主循环
-  const scenario: FakeStep[][] = [
-    [
-      { type: "text", delta: "1. 读取 config.ts" },
-      { type: "text", delta: "\n2. 修改端口\n3. 更新引用" },
-    ],
-    [{ type: "text", delta: "完成。" }],
-  ];
-  const h = makeLoop(new FakeProvider(scenario), { planningMode: "auto" });
-  try {
-    await h.loop.runTurn("把端口改成 8080");
-    // 流式计划事件
-    const deltas = h.events.ofType("plan_delta");
-    assert.equal(deltas.length, 2);
-    const complete = h.events.ofType("plan_complete");
-    assert.equal(complete.length, 1);
-    assert.ok(complete[0]!.plan.includes("修改端口"));
-    // 计划注入系统提示 + 计划作为 assistant 消息落盘 (plan 字段)
-    const system = h.provider.lastRequest!.system;
-    assert.ok(system.includes("已生成计划"));
-    assert.ok(system.includes("修改端口"));
-    const msgs = h.session.getMessages();
-    const planMsg = msgs.find((m) => m.role === "assistant" && (m as { plan?: string }).plan);
-    assert.ok(planMsg, "计划应以 assistant.plan 字段落盘");
-    assert.equal(h.events.ofType("error").length, 0);
-  } finally {
-    cleanupTempDir(h.dir);
-  }
-});
-
-test("loop: 计划模式 — 无需计划直接执行 (auto); off 零调用", async () => {
-  // auto + 无需计划
-  const h1 = makeLoop(new FakeProvider([[{ type: "text", delta: "无需计划" }], [{ type: "text", delta: "好的。" }]]), { planningMode: "auto" });
-  try {
-    await h1.loop.runTurn("你好");
-    assert.equal(h1.events.ofType("plan_complete").length, 0);
-    assert.equal(h1.events.ofType("agent_done").length, 1);
-  } finally {
-    cleanupTempDir(h1.dir);
-  }
-  // off 模式: 完全不调用计划
-  const h2 = makeLoop(new FakeProvider([[{ type: "text", delta: "好的。" }]]), { planningMode: "off" });
-  try {
-    await h2.loop.runTurn("你好");
-    assert.equal(h2.events.ofType("plan_delta").length, 0);
-    assert.equal(h2.provider.callCount, 1); // 只有主循环一次调用
-  } finally {
-    cleanupTempDir(h2.dir);
-  }
-});
-
-test("loop: 计划模式 — 计划调用失败不阻塞任务", async () => {
-  class PlanFailProvider extends FakeProvider {
-    override async *stream(req: import("../provider/types.js").StreamRequest): AsyncIterable<import("../provider/types.js").ProviderEvent> {
-      if (req.tools.length === 0) throw new ProviderError("api", "plan failed", false);
-      yield* super.stream(req);
-    }
-  }
-  const h = makeLoop(new PlanFailProvider([[{ type: "text", delta: "好的。" }]]), { planningMode: "auto" });
-  try {
-    await h.loop.runTurn("你好");
-    assert.equal(h.events.ofType("plan_complete").length, 0);
-    assert.equal(h.events.ofType("agent_done").length, 1); // 直接执行
-  } finally {
-    cleanupTempDir(h.dir);
-  }
-});
-
-test("loop: 计划模式 always — 强制出计划, 即使模型说无需计划", async () => {
-  // 计划调用返回"无需计划" (auto 会跳过), always 模式强制生成计划
-  const scenario: FakeStep[][] = [
-    [{ type: "text", delta: "无需计划" }],
-    [{ type: "text", delta: "好的。" }],
-  ];
-  const h = makeLoop(new FakeProvider(scenario), { planningMode: "always" });
-  try {
-    await h.loop.runTurn("你好");
-    const complete = h.events.ofType("plan_complete");
-    assert.equal(complete.length, 1); // 强制出计划
-    assert.equal(h.events.ofType("agent_done").length, 1);
-  } finally {
-    cleanupTempDir(h.dir);
-  }
-  // off 模式: 完全不调用计划
-  const h2 = makeLoop(new FakeProvider([[{ type: "text", delta: "好的。" }]]), { planningMode: "off" });
-  try {
-    await h2.loop.runTurn("你好");
-    assert.equal(h2.events.ofType("plan_delta").length, 0);
-    assert.equal(h2.provider.callCount, 1); // 只有主循环一次调用
-  } finally {
-    cleanupTempDir(h2.dir);
-  }
-});
 
 test("loop: 系统提示词包含工具 snippet 与 XML 上下文文件", async () => {
   const h = makeLoop(new FakeProvider(FAKE_SCENARIOS.textOnly), {

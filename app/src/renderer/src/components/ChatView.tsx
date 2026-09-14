@@ -63,24 +63,15 @@ function UserMessage({ msg }: { msg: SessionMessage }) {
   );
 }
 
-function AssistantMessage({ msg, streaming, cards, liveThinking, livePlan }: { msg: SessionMessage; streaming: boolean; cards: Record<string, ToolCardState>; liveThinking?: { text: string; done: boolean }; livePlan?: { text: string; done: boolean } }) {
+function AssistantMessage({ msg, streaming, cards, liveThinking }: { msg: SessionMessage; streaming: boolean; cards: Record<string, ToolCardState>; liveThinking?: { text: string; done: boolean } }) {
   if (msg.role !== "assistant") return null;
   // 持久化 (msg.thinking/msg.plan) 优先; 流式期间的用 live 增量 (done=false 时展开, 完成折叠)
   const thinking = liveThinking ? liveThinking : msg.thinking ? { text: msg.thinking, done: true } : null;
-  const plan = livePlan ? livePlan : msg.plan ? { text: msg.plan, done: true } : null;
   return (
     <div className="msg-row assistant">
       <div className="msg-avatar">ki</div>
       <div className="msg-content">
         {msg.interrupted && <div className="msg-interrupted-tag">已中断</div>}
-        {plan ? (
-          <details className="thinking-block plan" open={!plan.done}>
-            <summary>
-              📋 执行计划{!plan.done ? "（生成中…）" : ""}
-            </summary>
-            <div className="thinking-content">{plan.text}</div>
-          </details>
-        ) : null}
         {thinking ? (
           <details className="thinking-block" open={!thinking.done}>
             <summary>
@@ -170,7 +161,6 @@ function ConfirmDialog({ app }: { app: KiApp }) {
 // ============ agent 状态提示条 (交互区与输入框之间) ============
 
 const PHASE_LABEL: Record<string, string> = {
-  planning: "正在计划",
   thinking: "正在思考",
   output: "正在输出",
   tool: "正在执行工具",
@@ -208,12 +198,6 @@ const THINKING_OPTIONS: { level: "off" | "low" | "medium" | "high" | "max"; labe
   { level: "max", label: "最高" },
 ];
 
-const PLANNING_OPTIONS: { mode: "auto" | "always" | "off"; label: string }[] = [
-  { mode: "auto", label: "自动" },
-  { mode: "always", label: "总是计划" },
-  { mode: "off", label: "关" },
-];
-
 /** pi 风格数字: 183k / 268k / 60M */
 function fmtTokens(n: number): string {
   if (n < 1000) return String(n);
@@ -235,7 +219,7 @@ function estimateCost(model: string, u: { inputTokens: number; outputTokens: num
 }
 
 function Composer({ app }: { app: KiApp }) {
-  const { state, sendPrompt, interrupt, toggleSettings, setThinking, setPlanningMode } = app;
+  const { state, sendPrompt, interrupt, toggleSettings, setThinking } = app;
   const [text, setText] = useState("");
   const taRef = useRef<HTMLTextAreaElement>(null);
 
@@ -289,18 +273,6 @@ function Composer({ app }: { app: KiApp }) {
               key={o.level}
               className={`thinking-btn${state.thinking === o.level ? " active" : ""}`}
               onClick={() => setThinking(o.level)}
-            >
-              {o.label}
-            </button>
-          ))}
-        </span>
-        <span className="thinking-group" title="计划模式 — 复杂任务先出计划再执行">
-          <span className="thinking-label">计划</span>
-          {PLANNING_OPTIONS.map((o) => (
-            <button
-              key={o.mode}
-              className={`thinking-btn${state.planningMode === o.mode ? " active" : ""}`}
-              onClick={() => setPlanningMode(o.mode)}
             >
               {o.label}
             </button>

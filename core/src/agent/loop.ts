@@ -3,7 +3,6 @@ import type {
   ConfirmDecision,
   SessionInfo,
   ThinkingLevel,
-  PlanningMode,
   ToolName,
   Usage,
 } from "@ki/shared";
@@ -44,10 +43,6 @@ export interface AgentLoopOptions {
   thinkingLevel?: ThinkingLevel;
   /** 摘要模型 (默认 haiku 便宜档; 可配置主模型) */
   summarizerModel?: string;
-  /** 计划模式 (默认 auto: 计划调用自判断) */
-  planningMode?: PlanningMode;
-  /** 计划模型 (默认主模型; 可配置 haiku 等) */
-  plannerModel?: string;
 }
 
 export class AgentLoop {
@@ -59,12 +54,9 @@ export class AgentLoop {
   private thinkingLevel: ThinkingLevel = "medium";
   private lastInput = 0; // 最近一次调用的输入规模 (当前上下文占用)
   private hasCompacted = false; // 会话级: 已压缩过不再触发 (视图已变小)
-  private planText: string | null = null; // 已确认计划 (注入系统提示)
-  private planningMode: PlanningMode = "auto";
 
   constructor(private readonly opts: AgentLoopOptions) {
     this.thinkingLevel = opts.thinkingLevel ?? "medium";
-    this.planningMode = opts.planningMode ?? "auto";
   }
 
   get isBusy(): boolean {
@@ -87,7 +79,6 @@ export class AgentLoop {
     this.usage = session.getUsage();
     this.compactedThisTurn = false;
     this.hasCompacted = session.getSummary() !== null; // 重启后摘要视图已恢复 → 不再触发
-    this.planText = null;
   }
 
   /** R2-3: 用户中断 — 中止 LLM 请求, 杀 bash 子进程; 挂起的确认/计划等同拒绝 (R4-1) */
@@ -114,11 +105,6 @@ export class AgentLoop {
     this.thinkingLevel = level;
   }
 
-  /** 计划模式: auto (自判断) / always (总是计划) / off (关闭) */
-  setPlanningMode(mode: PlanningMode): void {
-    this.planningMode = mode;
-  }
-
   /** 上下文窗口 (模型目录网络刷新后更新) */
   setContextWindow(n: number): void {
     this.opts.contextWindow = n;
@@ -139,9 +125,6 @@ export class AgentLoop {
       this.#session.setTitle(userText.replace(/\s+/g, " ").slice(0, 40));
     }
     this.#emitSessionInfo();
-
-    // 计划模式: 复杂任务先出计划并流式展示 (v2-④), 不拦截执行
-    await this.#doPlan(userText, turnId);
 
     try {
       await this.#loop(turnId);
@@ -400,71 +383,12 @@ export class AgentLoop {
     return out;
   }
 
-  // ---- 计划模式 (v2-④): 轻量计划调用 → 流式展示 → 自动执行 (与思考同交互) ----
-
-  /** 生成计划 (若有): 流式 emit plan_delta, 完成 emit plan_complete + 落盘 + 注入系统提示 */
-  async #doPlan(userText: string, turnId: string): Promise<void> {
-    const mode = this.planningMode;
-    if (mode === "off") return;
-
-    const planMessageId = newId();
-    let plan: string | null = null;
-    try {
-      plan = await this.#streamPlan(userText, mode === "always", turnId, planMessageId);
-    } catch {
-      plan = null; // 计划调用失败不阻塞任务
-    }
-    if (!plan) return; // auto 模式判定无需计划
-
-    // 计划作为 assistant 消息落盘 (resume 后仍在上下文, 前端按 plan 字段渲染折叠块)
-    this.#session.appendAssistant(planMessageId, "", [], false, undefined, plan);
-    this.planText = plan;
-    this.emit({ type: "plan_complete", turnId, messageId: planMessageId, plan });
-  }
-
-  /** 计划调用 (流式): auto 判断是否需要; always 强制; 返回计划或 null */
-  async #streamPlan(
-    userText: string,
-    force: boolean,
-    turnId: string,
-    messageId: string,
-  ): Promise<string | null> {
-    const system = force
-      ? "你是任务规划器。把用户请求拆解为分步执行计划，每行一步，标注涉及的文件路径。只输出计划正文，不要其他说明。"
-      : "你是任务规划器。判断用户的请求是否需要分步执行（涉及多个文件、多步骤、或需要先探查再动手的任务）。" +
-        "如果需要：输出分步计划，每行一步，标注涉及的文件路径。" +
-        "如果任务很简单（单文件读取、简短问答、单一操作）：只输出四个字：无需计划。";
-    let text = "";
-    const req: StreamRequest = {
-      system,
-      messages: [{ role: "user", content: [{ type: "text", text: `工作目录: ${this.opts.workspace}\n\n任务: ${userText}` }] }],
-      tools: [],
-      model: this.opts.plannerModel ?? this.opts.model,
-      signal: this.abort.signal,
-      thinking: { enabled: false, budget: 0 },
-    };
-    for await (const ev of this.#streamWithRetry(req)) {
-      if (ev.type === "text") {
-        text += ev.delta;
-        this.emit({ type: "plan_delta", turnId, messageId, delta: ev.delta });
-      }
-    }
-    const trimmed = text.trim();
-    if (!trimmed) return null;
-    if (!force && trimmed.includes("无需计划")) return null;
-    return trimmed;
-  }
-
   #buildSystemPrompt(): string {
     // 工具一行式描述 (pi 风格 promptSnippet)
     const toolLines = this.opts.tools.map((t) => `- ${t.name}: ${t.snippet}`).join("\n");
     // 上下文文件: XML 包裹 (path 标注, pi 风格 project_instructions)
     const contextFiles = this.opts.contextFilesContent.trim()
       ? `\n\n<project_context>\n${this.opts.contextFilesContent.trim()}\n</project_context>`
-      : "";
-    // 已生成计划: 严格按步骤执行
-    const planSection = this.planText
-      ? `\n\n[已生成计划 — 严格按步骤执行, 不要跳过或合并步骤, 每完成一步核对下一步]\n${this.planText}`
       : "";
     return [
       "You are an expert coding assistant running inside ki, a desktop coding agent.",
@@ -485,7 +409,6 @@ export class AgentLoop {
       "- Follow the user's language; summarize what you did when the task is done.",
       "- Only operate on files inside the working directory.",
       contextFiles,
-      planSection,
       "",
       `Current working directory: ${this.opts.workspace.replace(/\\/g, "/")}`,
     ].join("\n");

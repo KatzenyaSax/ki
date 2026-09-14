@@ -23,8 +23,6 @@ interface Args {
   baseUrl?: string;
   thinking: ThinkingLevel;
   contextWindow?: number;
-  noPlanning?: boolean;
-  planningMode?: string;
 }
 
   /** 按模型目录解析: 显式设置 > 远程目录 > 内置目录 > 默认 (pi 同款机制) */
@@ -32,6 +30,12 @@ interface Args {
     return resolveContextWindow(model, explicit, process.env.KI_MODEL_CATALOG_URL);
   }
 
+
+/**
+ * 解析命令行参数
+ * @param argv 
+ * @returns 
+ */
 function parseArgs(argv: string[]): Args {
   const args: Args = { mode: "rpc", workspace: process.cwd(), model: "claude-sonnet-4-5", thinking: "medium" };
   for (let i = 0; i < argv.length; i++) {
@@ -61,18 +65,20 @@ function parseArgs(argv: string[]): Args {
         if (!Number.isNaN(n)) args.contextWindow = n;
         break;
       }
-      case "--no-planning":
-        args.noPlanning = true;
-        break;
-      case "--planning-mode":
-        args.planningMode = next();
-        break;
     }
   }
   return args;
 }
 
+/**
+ * 内核入口，启动 RPC 服务，等待前端连接
+ * - 解析命令行参数
+ * - 初始化 Provider、AgentLoop、RpcServer
+ * - 启动 RPC 服务
+ * - 刷新模型目录 (非阻塞)
+ */
 async function main(): Promise<void> {
+  // 解析参数
   const args = parseArgs(process.argv.slice(2));
   if (args.mode !== "rpc") {
     process.stderr.write(`不支持的模式: ${args.mode} (v1 仅 rpc)\n`);
@@ -110,7 +116,6 @@ async function main(): Promise<void> {
     emit,
     thinkingLevel: args.thinking,
     contextWindow: resolveContextWindowWithCatalog(args.model, args.contextWindow),
-    planningMode: (args.planningMode ?? (args.noPlanning ? "off" : "auto")) as never,
   });
 
   const contextWindow = resolveContextWindowWithCatalog(args.model, args.contextWindow);

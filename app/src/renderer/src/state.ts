@@ -5,7 +5,6 @@ import type {
   Response,
   SessionMessage,
   ThinkingLevel,
-  PlanningMode,
   ToolName,
   Usage,
   WorkspaceSummary,
@@ -68,10 +67,6 @@ export interface UiState {
   thinking: ThinkingLevel;
   /** 思考过程 (messageId → 累积文本 + 完成标记; 流式展开, 完成折叠) */
   thinkingMap: Record<string, { text: string; done: boolean }>;
-  /** 流式计划 (messageId → {text, done}) */
-  planMap: Record<string, { text: string; done: boolean }>;
-  /** 计划模式 (v2-④) */
-  planningMode: PlanningMode;
   /** agent 当前阶段 (状态提示条): idle/planning/thinking/output/tool/done */
   agentPhase: "idle" | "planning" | "thinking" | "output" | "tool" | "done" | "error";
   /** 最近工具动作 (tool 状态时显示) */
@@ -95,7 +90,6 @@ const initialState: UiState = {
   messages: [],
   cards: {},
   pendingConfirm: null,
-  planMap: {},
   autoApprove: false,
   busy: false,
   notices: [],
@@ -107,7 +101,6 @@ const initialState: UiState = {
   contextWindow: 200_000,
   model: DEFAULT_MODEL,
   thinking: DEFAULT_THINKING,
-  planningMode: "auto",
   agentPhase: "idle",
   toolLabel: "",
   thinkingMap: {},
@@ -130,7 +123,6 @@ export type Action =
   | { type: "local-user-msg"; text: string }
   | { type: "notice"; notice: Notice }
   | { type: "thinking"; level: ThinkingLevel }
-  | { type: "planning-mode"; mode: PlanningMode }
   | { type: "confirm-resolved" }
   | { type: "auto-approve"; on: boolean }
   | { type: "dismiss-notice"; id: string };
@@ -177,17 +169,6 @@ export function reducer(state: UiState, action: Action): UiState {
           }
           const prev = state.thinkingMap[e.messageId] ?? { text: "", done: false };
           return { ...state, messages, thinkingMap: { ...state.thinkingMap, [e.messageId]: { text: prev.text + e.delta, done: false } }, agentPhase: "thinking" };
-        }
-        case "plan_delta": {
-          const messages = [...state.messages];
-          if (!messages.some((m) => m.id === e.messageId)) {
-            messages.push({ id: e.messageId, role: "assistant", text: "", ts: Date.now(), toolCalls: [] });
-          }
-          const prev = state.planMap[e.messageId] ?? { text: "", done: false };
-          return { ...state, messages, planMap: { ...state.planMap, [e.messageId]: { text: prev.text + e.delta, done: false } }, agentPhase: "planning" };
-        }
-        case "plan_complete": {
-          return { ...state, planMap: { ...state.planMap, [e.messageId]: { text: e.plan, done: true } } };
         }
         case "message_complete": {
           // 思考/计划完成 → 折叠 (输出时展开, 完成收起)
@@ -282,8 +263,7 @@ export function reducer(state: UiState, action: Action): UiState {
             lastInput: data.session.lastInput ?? state.lastInput,
             cards: {},
             thinkingMap: {},
-        planMap: {},
-            streamingId: null,
+                  streamingId: null,
             busy: false,
           };
         }
@@ -309,7 +289,6 @@ export function reducer(state: UiState, action: Action): UiState {
         workspace: action.settings.workspace ?? state.workspace,
         model: action.settings.model ?? DEFAULT_MODEL,
         thinking: action.settings.thinkingLevel ?? DEFAULT_THINKING,
-        planningMode: action.settings.planningMode ?? "auto",
       };
 
     case "workspaces":
@@ -324,8 +303,7 @@ export function reducer(state: UiState, action: Action): UiState {
         messages: [],
         cards: {},
         thinkingMap: {},
-        planMap: {},
-        pendingConfirm: null,
+              pendingConfirm: null,
         sessionTitle: "",
         usage: null,
         lastInput: 0,
@@ -338,9 +316,6 @@ export function reducer(state: UiState, action: Action): UiState {
 
     case "thinking":
       return { ...state, thinking: action.level };
-
-    case "planning-mode":
-      return { ...state, planningMode: action.mode };
 
     case "set-settings-view":
       return { ...state, showSettings: action.on };
@@ -385,8 +360,6 @@ export interface KiApp {
   toggleSettings: (on: boolean) => void;
   refreshSettings: () => void;
   setThinking: (level: ThinkingLevel) => void;
-  /** 计划模式切换 (auto/always/off) */
-  setPlanningMode: (mode: PlanningMode) => void;
   refreshWorkspaces: () => void;
   switchWorkspace: (path: string, resume?: string | "new" | null) => void;
   createWorkspace: () => Promise<void>;
@@ -535,16 +508,6 @@ export function useKiApp(): KiApp {
     [request],
   );
 
-  /** 计划模式 (RPC set_planning 实时生效 + 持久化) */
-  const setPlanningMode = useCallback(
-    (mode: PlanningMode) => {
-      dispatch({ type: "planning-mode", mode });
-      request("set_planning", { mode });
-      void window.ki.setSettings({ planningMode: mode });
-    },
-    [request],
-  );
-
   /** 切换工作空间: 主进程重启内核 → hello → 恢复目标会话 */
   const switchWorkspace = useCallback(
     (path: string, resume?: string | null) => {
@@ -598,5 +561,5 @@ export function useKiApp(): KiApp {
     [switchWorkspace, request, refreshWorkspaces, refreshSettings],
   );
 
-  return { state, send, request, confirm, sendPrompt, interrupt, refreshSessions, newSession, resumeSession, deleteSession, setAutoApprove, dismissNotice, toggleSettings, refreshSettings, setThinking, setPlanningMode, refreshWorkspaces, switchWorkspace, createWorkspace, newSessionIn, deleteWorkspace };
+  return { state, send, request, confirm, sendPrompt, interrupt, refreshSessions, newSession, resumeSession, deleteSession, setAutoApprove, dismissNotice, toggleSettings, refreshSettings, setThinking, refreshWorkspaces, switchWorkspace, createWorkspace, newSessionIn, deleteWorkspace };
 }

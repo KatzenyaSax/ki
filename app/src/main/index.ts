@@ -42,7 +42,7 @@ const host = new KernelHost({
 function startKernel(): void {
   if (!workspace) return; // 尚无工作目录时不启动内核
   const s = loadSettings();
-  host.start({ workspace, apiKey: s.apiKey, baseUrl: s.baseUrl, model: s.model, contextWindow: s.contextWindow, thinkingLevel: s.thinkingLevel, planningMode: s.planningMode });
+  host.start({ workspace, apiKey: s.apiKey, baseUrl: s.baseUrl, model: s.model, contextWindow: s.contextWindow, thinkingLevel: s.thinkingLevel });
 }
 
 function createWindow(): void {

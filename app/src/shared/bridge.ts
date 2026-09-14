@@ -1,4 +1,4 @@
-import type { ThinkingLevel, PlanningMode } from "@ki/shared";
+import type { ThinkingLevel } from "@ki/shared";
 
 /**
  * 渲染进程 ↔ 主进程 桥接类型 (preload contextBridge 暴露 window.ki)。
@@ -14,8 +14,6 @@ export interface KiSettings {
   contextWindow?: number;
   /** 思考级别 (持久化, 重启后保持) */
   thinkingLevel?: ThinkingLevel;
-  /** 计划模式 (持久化: auto/always/off) */
-  planningMode?: PlanningMode;
   workspace?: string | null;
 }
 
