@@ -1026,22 +1026,6 @@ body {
   font-size: 12px;
 }
 
-/* 计划确认卡片 (v2-④) */
-
-.plan-text {
-  background: #f3f6f4;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 12px;
-  margin-top: 10px;
-  max-height: 320px;
-  overflow-y: auto;
-  white-space: pre-wrap;
-  word-break: break-word;
-  font-size: 13px;
-  line-height: 1.7;
-}
-
 .dialog-actions {
   display: flex;
   justify-content: flex-end;
