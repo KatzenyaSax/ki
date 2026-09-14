@@ -2,11 +2,34 @@ import { spawn } from "node:child_process";
 import type { Tool } from "./tool.js";
 import { capText } from "../util/misc.js";
 
+/**
+ * 只读命令白名单 (v2): 绝对安全的读命令自动执行, 其余一律确认。
+ * 保守原则: 命令含任何组合/重定向/替换符 (; & | < > ` $) 一律不可信 → 走确认。
+ */
+const READONLY_PATTERNS: RegExp[] = [
+  /^git (status|diff|log|show|branch|remote|tag|rev-parse|describe|blame|shortlog|ls-files|stash list)\b/,
+  /^(ls|dir|pwd|cat|head|tail|wc|file|stat|du|df)\b/,
+  /^(find|grep|rg|fd)\b/,
+  /^echo\b/,
+  /^(node|npm|npx|pnpm|yarn|python|python3|go|rustc|java|dotnet|bun) (--version|-v|--help)\b/,
+  /^(npm|pnpm|yarn) (ls|list|outdated)\b/,
+  /^(which|where|type|whoami|hostname|date|env|printenv)\b/,
+  /^git log\b/,
+];
+
+export function isReadonlyCommand(command: string): boolean {
+  const cmd = command.trim();
+  if (!cmd) return false;
+  // 组合/重定向/替换符 → 不可信 (防 `cat x; rm y` 类注入)
+  if (/[;&|<>`$]/.test(cmd)) return false;
+  return READONLY_PATTERNS.some((re) => re.test(cmd));
+}
+
 const bash: Tool = {
   name: "bash",
   description:
-    "在工作目录执行 shell 命令 (Windows 用 cmd, 其他用 sh)。非零退出码视为失败。输出上限 100k 字符。",
-    snippet: "Execute shell commands (ls, grep, find, etc.)",
+    "在工作目录执行 shell 命令 (Windows 用 cmd, 其他用 sh)。只读命令 (git status/ls/cat 等) 自动执行; 写命令与含组合符的命令需确认。非零退出码视为失败。输出上限 100k 字符。",
+  snippet: "Execute shell commands (read-only commands run automatically)",
   inputSchema: {
     type: "object",
     properties: {
@@ -15,7 +38,8 @@ const bash: Tool = {
     },
     required: ["command"],
   },
-  isReadOnly: false,
+  // 动态只读: 白名单内的纯读命令免确认, 其余走确认
+  isReadOnly: (params: unknown) => isReadonlyCommand(String((params as { command?: unknown })?.command ?? "")),
   async execute(params, ctx) {
     const { command, timeoutMs } = params as { command: string; timeoutMs?: number };
     const timeout = timeoutMs ?? 120_000;

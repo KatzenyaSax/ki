@@ -29,6 +29,8 @@ export interface KernelStartOptions {
   model?: string;
   contextWindow?: number;
   thinkingLevel?: ThinkingLevel;
+  /** Tavily 搜索 API key (v2) */
+  tavilyApiKey?: string;
 }
 
 export class KernelHost {
@@ -74,6 +76,7 @@ export class KernelHost {
       ...(opts.baseUrl ? ["--base-url", opts.baseUrl] : []),
       ...(opts.contextWindow ? ["--context-window", String(opts.contextWindow)] : []),
       ...(opts.thinkingLevel ? ["--thinking", opts.thinkingLevel] : []),
+      ...(opts.tavilyApiKey ? ["--tavily-key", opts.tavilyApiKey] : []),
     ];
     let args: string[];
     let cwd: string;

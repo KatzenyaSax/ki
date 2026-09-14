@@ -269,7 +269,7 @@ export class AgentLoop {
     this.emit({ type: "tool_call", turnId, toolCallId: tu.id, tool: tool.name, params: tu.input, summary });
 
     const decision = await this.opts.gate.check(
-      tool.isReadOnly,
+      typeof tool.isReadOnly === "function" ? tool.isReadOnly(tu.input) : tool.isReadOnly,
       {
         toolCallId: tu.id,
         tool: tool.name,

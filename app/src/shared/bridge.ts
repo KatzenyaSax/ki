@@ -25,6 +25,8 @@ export interface KiSettings {
   activeProviderId?: string;
   /** 思考级别 (持久化, 重启后保持; 与 provider 无关) */
   thinkingLevel?: ThinkingLevel;
+  /** Tavily 搜索 API key (v2: 配置后用 Tavily, 否则 DuckDuckGo 免 key) */
+  tavilyApiKey?: string;
   workspace?: string | null;
   // ---- 旧版单配置字段 (仅迁移读, 迁移后删除) ----
   apiKey?: string;

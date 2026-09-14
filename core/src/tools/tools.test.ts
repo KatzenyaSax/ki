@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import fs from "node:fs";
 import { builtinTools } from "./index.js";
+import { isReadonlyCommand } from "./bash.js";
+import { htmlToText } from "./web_fetch.js";
 import type { Tool } from "./tool.js";
 import { makeTempDir, cleanupTempDir } from "../test-utils.js";
 
@@ -97,4 +99,59 @@ test("工具: read 不存在文件报错", async () => {
   } finally {
     cleanupTempDir(dir);
   }
+});
+
+test("工具: edit 多处替换 (edits 数组)", async () => {
+  const dir = makeTempDir();
+  try {
+    fs.writeFileSync(path.join(dir, "multi.txt"), "alpha\nbeta\ngamma\n", "utf8");
+    const e = tool("edit");
+    const res = await e.execute(
+      { path: "multi.txt", edits: [{ oldText: "alpha", newText: "ALPHA" }, { oldText: "gamma", newText: "GAMMA" }] },
+      ctx(dir),
+    );
+    assert.ok(res.content.includes("2 处替换"));
+    const content = fs.readFileSync(path.join(dir, "multi.txt"), "utf8");
+    assert.ok(content.includes("ALPHA") && content.includes("GAMMA") && content.includes("beta"));
+    // 某处未匹配 → 全部不写盘
+    await assert.rejects(() => e.execute({ path: "multi.txt", edits: [{ oldText: "beta", newText: "B" }, { oldText: "不存在", newText: "x" }] }, ctx(dir)));
+    assert.ok(fs.readFileSync(path.join(dir, "multi.txt"), "utf8").includes("beta")); // 第一个也不应生效
+  } finally {
+    cleanupTempDir(dir);
+  }
+});
+
+test("工具: bash 只读命令白名单", () => {
+  // 读命令自动执行
+  assert.equal(isReadonlyCommand("git status"), true);
+  assert.equal(isReadonlyCommand("git diff HEAD"), true);
+  assert.equal(isReadonlyCommand("git log --oneline -5"), true);
+  assert.equal(isReadonlyCommand("ls -la"), true);
+  assert.equal(isReadonlyCommand("cat README.md"), true);
+  assert.equal(isReadonlyCommand("node --version"), true);
+  // 写命令需确认
+  assert.equal(isReadonlyCommand("rm -rf build"), false);
+  assert.equal(isReadonlyCommand("npm install"), false);
+  assert.equal(isReadonlyCommand("git commit -m x"), false);
+  assert.equal(isReadonlyCommand("git push"), false);
+  // 组合/重定向/替换符 → 一律不可信
+  assert.equal(isReadonlyCommand("cat x; rm -rf y"), false);
+  assert.equal(isReadonlyCommand("ls && rm -rf x"), false);
+  assert.equal(isReadonlyCommand("cat foo > bar"), false);
+  assert.equal(isReadonlyCommand("echo $(whoami)"), false);
+  // bash 工具的 isReadOnly 是动态函数
+  const b = tool("bash");
+  assert.equal(typeof b.isReadOnly, "function");
+  assert.equal((b.isReadOnly as (p: unknown) => boolean)({ command: "git status" }), true);
+  assert.equal((b.isReadOnly as (p: unknown) => boolean)({ command: "rm -rf x" }), false);
+});
+
+test("工具: htmlToText 基本净化", () => {
+  const html = `<html><head><style>body{}</style><script>alert(1)</script></head><body><h1>标题</h1><p>段落 &amp; 实体</p><div>第二行</div></body></html>`;
+  const text = htmlToText(html);
+  assert.ok(text.includes("标题"));
+  assert.ok(text.includes("段落 & 实体"));
+  assert.ok(text.includes("第二行"));
+  assert.equal(text.includes("alert"), false);
+  assert.equal(text.includes("body{}"), false);
 });

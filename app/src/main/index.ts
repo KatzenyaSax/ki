@@ -86,6 +86,7 @@ function startKernel(): void {
     model: p.model ?? s.model,
     contextWindow: p.contextWindow ?? s.contextWindow,
     thinkingLevel: s.thinkingLevel,
+    tavilyApiKey: s.tavilyApiKey,
   });
 }
 
@@ -148,7 +149,8 @@ ipcMain.handle("settings:set", (_e, s: Partial<KiSettings>) => {
     s.apiKey !== undefined ||
     s.model !== undefined ||
     s.baseUrl !== undefined ||
-    s.contextWindow !== undefined
+    s.contextWindow !== undefined ||
+    s.tavilyApiKey !== undefined
   ) {
     // 当前生效配置的内核参数变化 → 重启内核
     const after = activeProvider(merged);

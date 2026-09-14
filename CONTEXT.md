@@ -18,11 +18,12 @@
 
 | 术语 | 定义 |
 |---|---|
-| **只读工具** (read-only tools) | read / grep / find / ls。自动执行，无需确认。 |
-| **写工具** (write tools) | write / edit / bash。执行前必须经过确认。 |
+| **只读工具** (read-only tools) | read / grep / find / ls / web_fetch / web_search，以及 bash 白名单内的纯读命令。自动执行，无需确认。 |
+| **写工具** (write tools) | write / edit / bash（非白名单命令）。执行前必须经过确认。 |
 | **确认** (confirmation) | 写工具执行前征求用户批准的交互，以 `confirm_request` 事件发起。 |
 | **会话级放行** (auto-approve) | 用户选择"本会话自动允许"后，写工具不再逐个确认（仍可撤销）。 |
 | **权限门** (permission gate) | 工具执行链上的拦截点，决定放行、确认或拒绝。 |
+| **只读白名单** (read-only allowlist) | bash 的纯读命令集合；命中则免确认，含组合/重定向符一律不命中。 |
 
 ## 模型与上下文
 

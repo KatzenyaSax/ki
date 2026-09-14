@@ -8,7 +8,17 @@ export const PROTOCOL_VERSION = "1.0";
 
 // ============ 基本类型 ============
 
-export type ToolName = "read" | "write" | "edit" | "bash" | "grep" | "find" | "ls";
+export type ToolName =
+  | "read"
+  | "write"
+  | "edit"
+  | "bash"
+  | "grep"
+  | "find"
+  | "ls"
+  | "web_fetch"
+  | "web_search"
+  | (string & {}); // MCP 工具名为动态字符串 (mcp__server__tool)
 
 export interface Usage {
   inputTokens: number;

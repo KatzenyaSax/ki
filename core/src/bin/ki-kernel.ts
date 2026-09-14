@@ -24,6 +24,7 @@ interface Args {
   baseUrl?: string;
   thinking: ThinkingLevel;
   contextWindow?: number;
+  tavilyKey?: string;
 }
 
   /** 按模型目录解析: 显式设置 > 远程目录 > 内置目录 > 默认 (pi 同款机制) */
@@ -66,6 +67,9 @@ function parseArgs(argv: string[]): Args {
         if (!Number.isNaN(n)) args.contextWindow = n;
         break;
       }
+      case "--tavily-key":
+        args.tavilyKey = next();
+        break;
     }
   }
   return args;
@@ -89,6 +93,9 @@ async function main(): Promise<void> {
     process.stderr.write("未设置 ANTHROPIC_API_KEY\n");
     process.exit(1);
   }
+
+  // Tavily 搜索 key 注入环境变量 (web_search 工具读取)
+  if (args.tavilyKey) process.env.TAVILY_API_KEY = args.tavilyKey;
 
   const workspace = path.resolve(args.workspace);
   // KI_PROVIDER=fake: 假 Provider (测试/桌面开发, 不烧 token)

@@ -20,7 +20,7 @@ export interface Tool {
   /** 一行式用途描述 — 进系统提示词 (pi 风格) */
   snippet: string;
   inputSchema: Record<string, unknown>;
-  /** 只读工具自动执行; 写工具经权限门确认 (DECIDED #6) */
-  isReadOnly: boolean;
+  /** 只读工具自动执行; 写工具经权限门确认。函数形式支持动态判断 (如 bash 的只读命令白名单) */
+  isReadOnly: boolean | ((params: unknown) => boolean);
   execute(params: unknown, ctx: ToolContext): Promise<ToolResult>;
 }
