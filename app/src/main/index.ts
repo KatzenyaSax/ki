@@ -3,7 +3,7 @@ import path from "node:path";
 import fs from "node:fs";
 import os from "node:os";
 import { KernelHost } from "./kernel-host.js";
-import type { KiSettings } from "../shared/bridge.js";
+import type { KiSettings, ProviderConfig } from "../shared/bridge.js";
 
 /**
  * Electron 主进程: 窗口 + 内核子进程托管 + IPC 桥。
@@ -12,13 +12,49 @@ import type { KiSettings } from "../shared/bridge.js";
 
 const settingsFile = (): string => path.join(os.homedir(), ".ki", "settings.json");
 
+/** 当前生效的模型配置 */
+export function activeProvider(s: KiSettings): ProviderConfig | undefined {
+  return s.providers?.find((p) => p.id === s.activeProviderId) ?? s.providers?.[0];
+}
+
+/** 自动生成配置显示名 (baseUrl 域名 > 模型名 > 默认) */
+function autoProviderName(p: { baseUrl?: string; model?: string }): string {
+  if (p.baseUrl) {
+    try {
+      return new URL(p.baseUrl).host;
+    } catch {
+      /* fallthrough */
+    }
+  }
+  return p.model ?? "默认配置";
+}
+
 function loadSettings(): KiSettings {
+  let s: KiSettings = {};
   try {
     const raw = fs.readFileSync(settingsFile(), "utf8").replace(/^\uFEFF/, ""); // 剥 BOM
-    return JSON.parse(raw) as KiSettings;
+    s = JSON.parse(raw) as KiSettings;
   } catch {
     return {};
   }
+  // 迁移: 旧单配置 → providers[0] (无感, 写回)
+  if ((!Array.isArray(s.providers) || s.providers.length === 0) && (s.apiKey || s.model || s.baseUrl)) {
+    const p: ProviderConfig = {
+      id: `p-${Date.now().toString(36)}`,
+      name: autoProviderName(s),
+      apiKey: s.apiKey,
+      baseUrl: s.baseUrl,
+      model: s.model,
+      contextWindow: s.contextWindow,
+    };
+    s = { ...s, providers: [p], activeProviderId: p.id };
+    delete s.apiKey;
+    delete s.baseUrl;
+    delete s.model;
+    delete s.contextWindow;
+    saveSettings(s);
+  }
+  return s;
 }
 
 function saveSettings(s: KiSettings): void {
@@ -42,7 +78,15 @@ const host = new KernelHost({
 function startKernel(): void {
   if (!workspace) return; // 尚无工作目录时不启动内核
   const s = loadSettings();
-  host.start({ workspace, apiKey: s.apiKey, baseUrl: s.baseUrl, model: s.model, contextWindow: s.contextWindow, thinkingLevel: s.thinkingLevel });
+  const p: Partial<ProviderConfig> = activeProvider(s) ?? {};
+  host.start({
+    workspace,
+    apiKey: p.apiKey ?? s.apiKey, // 旧字段兼容
+    baseUrl: p.baseUrl ?? s.baseUrl,
+    model: p.model ?? s.model,
+    contextWindow: p.contextWindow ?? s.contextWindow,
+    thinkingLevel: s.thinkingLevel,
+  });
 }
 
 function createWindow(): void {
@@ -91,14 +135,26 @@ ipcMain.handle("kernel:send", (_e, msg: unknown) => {
 ipcMain.handle("settings:get", () => ({ ...loadSettings(), workspace }));
 
 ipcMain.handle("settings:set", (_e, s: Partial<KiSettings>) => {
+  const before = activeProvider(loadSettings());
   const merged = { ...loadSettings(), ...s };
   saveSettings(merged);
   if (s.workspace !== undefined && s.workspace !== workspace) {
     workspace = s.workspace;
     if (workspace) startKernel();
     else host.stop(); // 清空工作空间 → 停止内核
-  } else if (s.apiKey !== undefined || s.model !== undefined || s.baseUrl !== undefined || s.contextWindow !== undefined) {
-    startKernel(); // 设置变更 → 重启内核
+  } else if (
+    s.providers !== undefined ||
+    s.activeProviderId !== undefined ||
+    s.apiKey !== undefined ||
+    s.model !== undefined ||
+    s.baseUrl !== undefined ||
+    s.contextWindow !== undefined
+  ) {
+    // 当前生效配置的内核参数变化 → 重启内核
+    const after = activeProvider(merged);
+    if (s.providers !== undefined || s.activeProviderId !== undefined || JSON.stringify(before) !== JSON.stringify(after)) {
+      startKernel();
+    }
   }
   // 注意: thinkingLevel 不在此列 — 它通过 RPC set_thinking 实时生效, 重启会打断当前会话
 });
@@ -117,8 +173,8 @@ ipcMain.handle("workspace:pick", async () => {
   return workspace;
 });
 
-ipcMain.handle("workspace:switch", (_e, path: string) => {
-  workspace = path;
+ipcMain.handle("workspace:switch", (_e, p: string) => {
+  workspace = p;
   saveSettings({ ...loadSettings(), workspace });
   startKernel();
 });

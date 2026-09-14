@@ -4,17 +4,33 @@ import type { ThinkingLevel } from "@ki/shared";
  * 渲染进程 ↔ 主进程 桥接类型 (preload contextBridge 暴露 window.ki)。
  */
 
-export interface KiSettings {
+/** 单套模型配置 (多 provider 支持; v2) */
+export interface ProviderConfig {
+  id: string;
+  /** 显示名 (小白可读; 留空自动生成) */
+  name: string;
   apiKey?: string;
   /** 自定义 API 基地址 (留空 = 官方 Anthropic) */
   baseUrl?: string;
-  /** 模型 ID (可自定义, 如 claude-sonnet-4-5 / 其他兼容模型) */
+  /** 模型 ID */
   model?: string;
-  /** 上下文窗口大小 (token; 留空 = 按模型名自动推断) */
+  /** 上下文窗口 (token; 留空 = 按模型名自动推断) */
   contextWindow?: number;
-  /** 思考级别 (持久化, 重启后保持) */
+}
+
+export interface KiSettings {
+  /** 模型配置列表 (v2: 多配置切换) */
+  providers?: ProviderConfig[];
+  /** 当前使用的配置 id */
+  activeProviderId?: string;
+  /** 思考级别 (持久化, 重启后保持; 与 provider 无关) */
   thinkingLevel?: ThinkingLevel;
   workspace?: string | null;
+  // ---- 旧版单配置字段 (仅迁移读, 迁移后删除) ----
+  apiKey?: string;
+  baseUrl?: string;
+  model?: string;
+  contextWindow?: number;
 }
 
 export type KernelStatus =

@@ -41,8 +41,8 @@ export function buildCommands(app: KiApp): Command[] {
     },
     {
       name: "model",
-      description: "切换模型（打开设置页）",
-      run: () => app.toggleSettings(true),
+      description: "切换模型配置",
+      run: () => app.openPanel("providers"),
     },
     {
       name: "settings",

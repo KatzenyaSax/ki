@@ -36,6 +36,7 @@
 | **结构化归档** (archival) | 压缩阶段 2：旧对话轮次整体折叠为结构化条目（意图/动作/结论/文件），条目累积。 |
 | **Skill** | 存储在 ki 专属目录的指令文档（SKILL.md + 可选附件），教模型如何完成某类任务；渐进式披露（清单→全文→附件），执行复用已有工具。 |
 | **命令** (command) | 用户以 `/name args` 触发的快捷入口；UI 命令本地执行，内核命令走 RPC，skill:xxx 为动态技能命令。 |
+| **模型配置** (provider config) | 一套完整的模型接入设置（name/apiKey/baseUrl/model/contextWindow）；可配置多套并切换（切换时内核重启）。 |
 | **交互回传** (interaction callback) | 前端反向发给内核的请求：确认应答、中断、转向。 |
 
 ## 通信

@@ -10,7 +10,7 @@ import type {
   Usage,
   WorkspaceSummary,
 } from "@ki/shared";
-import type { KernelStatus, KiSettings } from "../../shared/bridge.js";
+import type { KernelStatus, KiSettings, ProviderConfig } from "../../shared/bridge.js";
 
 /**
  * 渲染进程状态: 事件流 → React 状态 (R7: 前端是事件流消费者, 单一数据源在 reducer)。
@@ -76,14 +76,19 @@ export interface UiState {
   workspaces: WorkspaceSummary[];
   /** 已加载技能 (v2-④) */
   skills: SkillInfo[];
-  /** 信息面板: 技能/命令列表 (v2-③④) */
-  infoPanel: "skills" | "help" | null;
+  /** 信息面板: 技能/命令列表/模型选择 (v2-③④) */
+  infoPanel: "skills" | "help" | "providers" | null;
   /** 切换工作空间后待恢复的会话文件; "new" = 开新会话 */
   pendingResume: string | "new" | null;
 }
 
 const DEFAULT_MODEL = "claude-sonnet-4-5";
 const DEFAULT_THINKING: ThinkingLevel = "medium";
+
+/** 当前生效的模型配置 (与 main 进程同逻辑) */
+export function activeProviderOf(s: KiSettings): ProviderConfig | undefined {
+  return s.providers?.find((p) => p.id === s.activeProviderId) ?? s.providers?.[0];
+}
 
 const initialState: UiState = {
   kernelStatus: "starting",
@@ -124,7 +129,7 @@ export type Action =
   | { type: "settings-loaded"; settings: KiSettings }
   | { type: "workspaces"; workspaces: WorkspaceSummary[] }
   | { type: "skills"; skills: SkillInfo[] }
-  | { type: "info-panel"; panel: "skills" | "help" | null }
+  | { type: "info-panel"; panel: "skills" | "help" | "providers" | null }
   | { type: "workspace-switching"; path: string; resume?: string | null }
   | { type: "workspace-switched" }
   | { type: "set-settings-view"; on: boolean }
@@ -305,7 +310,7 @@ export function reducer(state: UiState, action: Action): UiState {
         settings: action.settings,
         // 关键: workspace 也来自 settings, 选完文件夹后据此切换到聊天页
         workspace: action.settings.workspace ?? state.workspace,
-        model: action.settings.model ?? DEFAULT_MODEL,
+        model: activeProviderOf(action.settings)?.model ?? DEFAULT_MODEL,
         thinking: action.settings.thinkingLevel ?? DEFAULT_THINKING,
       };
 
@@ -389,7 +394,11 @@ export interface KiApp {
   /** 手动压缩 (/compact) */
   compact: () => void;
   /** 信息面板 (技能/命令列表) */
-  openPanel: (panel: "skills" | "help" | null) => void;
+  openPanel: (panel: "skills" | "help" | "providers" | null) => void;
+  /** 切换模型配置 (/model) */
+  setActiveProvider: (id: string) => void;
+  /** 保存配置列表 (设置页) */
+  saveProviders: (providers: ProviderConfig[], activeProviderId?: string) => void;
   /** 本地提示条 */
   notify: (text: string) => void;
   refreshWorkspaces: () => void;
@@ -554,7 +563,27 @@ export function useKiApp(): KiApp {
   const compact = useCallback(() => request("compact"), [request]);
 
   const openPanel = useCallback(
-    (panel: "skills" | "help" | null) => dispatch({ type: "info-panel", panel }),
+    (panel: "skills" | "help" | "providers" | null) => dispatch({ type: "info-panel", panel }),
+    [],
+  );
+
+  /** 切换当前模型配置 (/model 选择): 主进程重启内核 → 同步设置 */
+  const setActiveProvider = useCallback(
+    (id: string) => {
+      void window.ki.setSettings({ activeProviderId: id }).then(() => {
+        void window.ki.getSettings().then((s) => dispatch({ type: "settings-loaded", settings: s }));
+      });
+    },
+    [],
+  );
+
+  /** 保存配置列表 (设置页增删改) */
+  const saveProviders = useCallback(
+    (providers: ProviderConfig[], activeProviderId?: string) => {
+      void window.ki.setSettings({ providers, ...(activeProviderId ? { activeProviderId } : {}) }).then(() => {
+        void window.ki.getSettings().then((s) => dispatch({ type: "settings-loaded", settings: s }));
+      });
+    },
     [],
   );
 
@@ -616,5 +645,5 @@ export function useKiApp(): KiApp {
     [switchWorkspace, request, refreshWorkspaces, refreshSettings],
   );
 
-  return { state, send, request, confirm, sendPrompt, interrupt, refreshSessions, newSession, resumeSession, deleteSession, setAutoApprove, dismissNotice, toggleSettings, refreshSettings, setThinking, invokeSkill, compact, openPanel, notify, refreshWorkspaces, switchWorkspace, createWorkspace, newSessionIn, deleteWorkspace };
+  return { state, send, request, confirm, sendPrompt, interrupt, refreshSessions, newSession, resumeSession, deleteSession, setAutoApprove, dismissNotice, toggleSettings, refreshSettings, setThinking, invokeSkill, compact, openPanel, notify, setActiveProvider, saveProviders, refreshWorkspaces, switchWorkspace, createWorkspace, newSessionIn, deleteWorkspace };
 }

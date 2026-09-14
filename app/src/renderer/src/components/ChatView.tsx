@@ -192,17 +192,45 @@ function AgentStatusBar({ state }: { state: { agentPhase: string; toolLabel: str
 // ============ 信息面板 (技能/命令列表, v2-③④) ============
 
 function InfoDialog({ app }: { app: KiApp }) {
-  const { state, openPanel } = app;
+  const { state, openPanel, setActiveProvider } = app;
   const panel = state.infoPanel;
   if (!panel) return null;
   const isSkills = panel === "skills";
+  const isProviders = panel === "providers";
   const commands = buildCommands(app);
+  const providers = state.settings.providers ?? [];
+  const activeId = state.settings.activeProviderId ?? providers[0]?.id;
+  const title = isSkills ? "已加载技能" : isProviders ? "选择模型配置" : "命令列表";
   return (
     <div className="dialog-backdrop" onClick={() => openPanel(null)}>
       <div className="dialog" onClick={(e) => e.stopPropagation()}>
-        <div className="dialog-title">{isSkills ? "已加载技能" : "命令列表"}</div>
+        <div className="dialog-title">{title}</div>
         <div className="dialog-body info-list">
-          {isSkills ? (
+          {isProviders ? (
+            providers.length === 0 ? (
+              <p className="dialog-summary">（暂无配置）在设置中添加模型配置。</p>
+            ) : (
+              providers.map((p) => (
+                <div
+                  key={p.id}
+                  className={`info-row provider-pick${p.id === activeId ? " active" : ""}`}
+                  onClick={() => {
+                    setActiveProvider(p.id);
+                    openPanel(null);
+                  }}
+                >
+                  <div className="info-name">
+                    {p.id === activeId ? "● " : "○ "}
+                    {p.name}
+                  </div>
+                  <div className="info-desc">
+                    {p.model ?? "(默认模型)"}
+                    {p.baseUrl ? ` · ${p.baseUrl}` : " · 官方"}
+                  </div>
+                </div>
+              ))
+            )
+          ) : isSkills ? (
             state.skills.length === 0 ? (
               <p className="dialog-summary">
                 （暂无技能）将技能放入 ~/.ki/skills/&lt;名&gt;/SKILL.md 或 &lt;工作目录&gt;/.ki/skills/&lt;名&gt;/SKILL.md

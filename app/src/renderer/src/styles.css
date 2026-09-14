@@ -869,6 +869,70 @@ body {
   gap: 10px;
 }
 
+.provider-pick {
+  cursor: pointer;
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.provider-pick:hover {
+  background: var(--bg-input);
+}
+
+.provider-pick.active {
+  background: var(--accent-soft);
+}
+
+/* 设置页: 模型配置列表 (v2 多配置) */
+
+.provider-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.provider-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+
+.provider-item:hover {
+  background: var(--bg-input);
+}
+
+.provider-item.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.provider-main {
+  min-width: 0;
+}
+
+.provider-name {
+  font-weight: 600;
+  font-size: 13.5px;
+}
+
+.provider-dot {
+  color: var(--accent);
+}
+
+.provider-meta {
+  font-size: 12px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .info-row {
   border-bottom: 1px dashed var(--border);
   padding-bottom: 8px;
