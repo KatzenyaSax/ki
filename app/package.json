@@ -13,7 +13,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "dist:kernel": "esbuild ../core/src/bin/ki-kernel.ts --bundle --platform=node --format=cjs --target=node20 --external:node:* --outfile=build/kernel/ki-kernel.cjs",
     "dist": "npm run dist:kernel && electron-vite build && electron-builder --win",
-    "verify:mcp-ui": "node scripts/verify-mcp-ui.mjs"
+    "verify:mcp-ui": "node scripts/verify-mcp-ui.mjs",
+    "verify:startup": "node scripts/verify-startup-sessions.mjs"
   },
   "build": {
     "appId": "dev.ki.desktop",
@@ -35,7 +36,9 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ]
     },

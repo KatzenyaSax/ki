@@ -497,6 +497,9 @@ export function useKiApp(): KiApp {
 
     void window.ki.getSettings().then((s) => dispatch({ type: "settings-loaded", settings: s }));
 
+    // 告知主进程: 事件订阅已就绪 → 冲掉启动期缓冲 (内核 hello 常在渲染层加载完成前到达)
+    void window.ki.ready();
+
     // StrictMode 开发模式会 mount 两次: 必须清理订阅, 否则事件重复派发
     return () => {
       unsubEvent();

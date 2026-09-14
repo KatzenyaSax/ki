@@ -3,7 +3,7 @@ import path from "node:path";
 import fs from "node:fs";
 import os from "node:os";
 import { KernelHost } from "./kernel-host.js";
-import type { KiSettings, ProviderConfig } from "../shared/bridge.js";
+import type { KiSettings, KernelStatus, ProviderConfig } from "../shared/bridge.js";
 import type { McpServerConfig } from "@ki/shared";
 
 /**
@@ -85,11 +85,28 @@ Menu.setApplicationMenu(null);
 let win: BrowserWindow | null = null;
 let workspace: string | null = loadSettings().workspace ?? null;
 console.log(`[ki-main] 启动: workspace=${workspace ?? "(无)"} appPath=${app.getAppPath()}`);
+
+// ---- 内核事件缓冲 ----
+// 启动竞态: 内核 hello 常早于渲染进程订阅就绪 (dev 模式下 vite 加载更慢),
+// webContents.send 不缓冲会直接丢弃 → 会话列表空白。这里先排队, 渲染进程 ready 后按序冲掉。
+let rendererReady = false;
+let helloSentInPage = false; // 本次页面生命周期内是否已发送过 hello (StrictMode 双 mount 防重复)
+let lastHello: unknown = null;
+let lastStatus: { status: KernelStatus; detail?: string } | null = null;
+const eventBuffer: unknown[] = [];
+
 const host = new KernelHost({
   appRoot: app.getAppPath(),
   packaged: app.isPackaged,
-  onEvent: (msg) => win?.webContents.send("kernel:events", msg),
-  onStatus: (status, detail) => win?.webContents.send("kernel:status", status, detail),
+  onEvent: (msg) => {
+    if (msg && typeof msg === "object" && (msg as { type?: string }).type === "hello") lastHello = msg;
+    if (rendererReady && win && !win.isDestroyed()) win.webContents.send("kernel:events", msg);
+    else eventBuffer.push(msg);
+  },
+  onStatus: (status, detail) => {
+    lastStatus = { status, detail };
+    if (rendererReady && win && !win.isDestroyed()) win.webContents.send("kernel:status", status, detail);
+  },
 });
 
 function startKernel(): void {
@@ -129,6 +146,14 @@ function createWindow(): void {
   });
   win.on("closed", () => {
     win = null;
+    rendererReady = false;
+    helloSentInPage = false;
+  });
+
+  // 页面重载/导航: 新页面即将重新订阅 — 重置握手标志, 保证重放 hello (StrictMode 双 mount 不触发导航, 不受影响)
+  win.webContents.on("did-start-loading", () => {
+    rendererReady = false;
+    helloSentInPage = false;
   });
 
   // 菜单移除后 devtools 快捷键也没了 — 保留 F12 开关 (开发用)
@@ -150,6 +175,23 @@ function createWindow(): void {
 
 ipcMain.handle("kernel:send", (_e, msg: unknown) => {
   host.send(msg);
+});
+
+// 渲染进程已订阅事件: 冲掉缓冲, 并补发状态 / 重放 hello (窗口重载时内核早跑完了)
+ipcMain.handle("kernel:renderer-ready", () => {
+  rendererReady = true;
+  const pending = eventBuffer.splice(0, eventBuffer.length);
+  for (const msg of pending) {
+    win?.webContents.send("kernel:events", msg);
+    if (msg && typeof msg === "object" && (msg as { type?: string }).type === "hello") helloSentInPage = true;
+  }
+  // 重载场景: 本页还没见过 hello 但内核已运行 (hello 被上一页消费) → 重放, 渲染层据此恢复会话
+  if (!helloSentInPage && lastHello) {
+    win?.webContents.send("kernel:events", lastHello);
+    helloSentInPage = true;
+  }
+  if (lastStatus) win?.webContents.send("kernel:status", lastStatus.status, lastStatus.detail);
+  return true;
 });
 
 ipcMain.handle("settings:get", () => ({ ...loadSettings(), workspace }));

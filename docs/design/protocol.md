@@ -124,3 +124,16 @@ type Response =
 - **顺序**: 内核单进程顺序推送, 事件天然有序, 无需序号 (R5-3: 每事件落盘)。
 - **resume**: 响应 `data` 携带完整会话消息列表, 前端**清空重绘** (简单可靠, 不做增量同步)。
 - **崩溃半途轮**: 丢弃 (R7-2) —— resume 只恢复已落盘的完整事件, 未完成 turn 不呈现, 用户自行重发; 不做自动恢复重试 (避免重复执行工具副作用)。
+
+## 启动就绪握手 (main ↔ renderer, v2 修复)
+
+启动竞态: 内核 `hello` 事件常早于渲染进程订阅就绪 (dev 模式 vite 加载慢时必现),
+而 `webContents.send` 不缓冲直接丢弃 → 初始 resume/list_* 全部不发 → 侧边栏空白
+(直到用户点「新建会话」才被 refreshWorkspaces 拉起)。修复三件套:
+
+1. **主进程缓冲**: renderer 就绪前, 内核事件进 `eventBuffer` 队列; status 只留最后一条。
+2. **就绪握手**: 渲染层注册完 onEvent/onStatus 后调 `window.ki.ready()` → IPC `kernel:renderer-ready`
+   → 主进程按序冲掉缓冲, 补发最后 status。
+3. **hello 重放**: 页面重载时内核不会再发 hello — 主进程保留 `lastHello`,
+   新页面就绪且未见过 hello 时重放 (StrictMode 双 mount 不重复: 靠 `helloSentInPage` 标志,
+   页面导航 `did-start-loading` 时重置)。

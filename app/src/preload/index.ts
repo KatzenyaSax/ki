@@ -18,6 +18,7 @@ const bridge: KiBridge = {
     ipcRenderer.on("kernel:status", handler);
     return () => ipcRenderer.removeListener("kernel:status", handler);
   },
+  ready: () => ipcRenderer.invoke("kernel:renderer-ready"),
   getSettings: () => ipcRenderer.invoke("settings:get"),
   setSettings: (s) => ipcRenderer.invoke("settings:set", s),
   pickWorkspace: () => ipcRenderer.invoke("workspace:pick"),

@@ -52,6 +52,8 @@ export interface KiBridge {
   onEvent(cb: (msg: unknown) => void): () => void;
   /** 订阅内核进程状态, 返回取消订阅函数 */
   onStatus(cb: (status: KernelStatus, detail?: string) => void): () => void;
+  /** 渲染进程已订阅事件 — 主进程据此冲掉启动期缓冲的内核事件 (防 hello 丢失导致列表空白) */
+  ready(): Promise<void>;
   getSettings(): Promise<KiSettings>;
   setSettings(s: Partial<KiSettings>): Promise<void>;
   /** 打开文件夹选择器, 返回新工作目录或 null */
