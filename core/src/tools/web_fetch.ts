@@ -45,7 +45,7 @@ const webFetch: Tool = {
     const raw = await res.text();
     const text = htmlToText(raw);
     const { content, truncated } = capText(`[${res.status}] ${url}\n\n${text}`);
-    return { content, truncated, isError: !res.ok };
+    return { content, truncated, isError: !res.ok, contextSources: [{ kind: "web", label: url }] };
   },
 };
 

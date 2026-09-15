@@ -16,6 +16,8 @@ import { SessionManager } from "../session/session.js";
 import { loadContextFiles } from "../context/agents.js";
 import { scanSkills, formatSkillsForPrompt } from "../skills/skills.js";
 import { McpManager } from "../mcp/manager.js";
+import { SubagentRunner } from "../subagent/runner.js";
+import { createSubagentTool } from "../tools/subagent.js";
 import { RpcServer } from "../rpc/server.js";
 
 interface Args {
@@ -29,6 +31,8 @@ interface Args {
   tavilyKey?: string;
   /** MCP 服务器配置文件 (JSON 数组; 桌面端 settings 同步写入) */
   mcpConfig?: string;
+  /** 工作空间信任 (v3-0003; 桌面端首开询问后传参; 直接 CLI 默认可信) */
+  trusted: boolean;
 }
 
   /** 按模型目录解析: 显式设置 > 远程目录 > 内置目录 > 默认 (pi 同款机制) */
@@ -43,7 +47,7 @@ interface Args {
  * @returns 
  */
 function parseArgs(argv: string[]): Args {
-  const args: Args = { mode: "rpc", workspace: process.cwd(), model: "claude-sonnet-4-5", thinking: "medium" };
+  const args: Args = { mode: "rpc", workspace: process.cwd(), model: "claude-sonnet-4-5", thinking: "medium", trusted: true };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     const next = (): string => argv[++i]!;
@@ -77,6 +81,9 @@ function parseArgs(argv: string[]): Args {
       case "--mcp-config":
         args.mcpConfig = next();
         break;
+      case "--trusted":
+        args.trusted = next() !== "false";
+        break;
     }
   }
   return args;
@@ -106,29 +113,33 @@ async function main(): Promise<void> {
 
   const workspace = path.resolve(args.workspace);
   // KI_PROVIDER=fake: 假 Provider (测试/桌面开发, 不烧 token)
+  // KI_FAKE_SCENARIO 可选场景名 (CDP 冒烟用; 缺省 lsThenReply)
+  const fakeScenario = process.env.KI_FAKE_SCENARIO;
   const provider =
     process.env.KI_PROVIDER === "fake"
-      ? new FakeProvider(FAKE_SCENARIOS.lsThenReply!)
+      ? new FakeProvider(
+          (fakeScenario ? FAKE_SCENARIOS[fakeScenario as keyof typeof FAKE_SCENARIOS] : undefined) ??
+            FAKE_SCENARIOS.lsThenReply!,
+        )
       : new AnthropicProvider({ apiKey: args.apiKey, baseURL: args.baseUrl });
   const sessionManager = SessionManager.forWorkspace(workspace);
   const session = sessionManager.openLatest(); // 无会话时为 null (前端引导创建, 不自动建)
-  const contextFiles = loadContextFiles(workspace);
-  const skills = scanSkills(workspace); // v2-④: ki 专属技能目录
+  const allSkills = scanSkills(workspace); // v2-④: ki 专属技能目录
+  // v3-0003 工作空间信任: 不信任时项目级上下文文件/技能不注入 (仅展示), 全局技能不受影响
+  const skillsForInjection = args.trusted ? allSkills : allSkills.filter((s) => s.source === "global");
+  const contextFiles = args.trusted ? loadContextFiles(workspace) : { files: [], content: "" };
+  if (!args.trusted) {
+    process.stderr.write(`ki-kernel: 工作空间未信任 — 项目上下文文件与项目技能不注入 (仅展示)\n`);
+  }
 
   const emit = (event: import("@ki/shared").AgentEvent): void => {
     process.stdout.write(JSON.stringify(event) + "\n");
   };
 
-  // MCP (v2-② Part2): 内置工具 + 动态 MCP 工具; 状态/工具变化实时推送事件
-  const mcp = new McpManager({
-    baseTools: builtinTools,
-    onToolsChanged: (tools) => loop.setTools(tools),
-    onStatus: (servers) => emit({ type: "mcp_status", servers }),
-    log: (line) => process.stderr.write(`ki-mcp ${line}\n`),
-  });
-
   const gate = new PermissionGate(); // 占位: 实际确认由 loop 每次 check 注入 (#confirm)
 
+  // 子代理 (v3-0004): 与主循环共享 gate/broker; getTools 迟绑定 (MCP 热更新后仍取全量)
+  const subagentHolder: { runner: SubagentRunner | null } = { runner: null };
   const loop = new AgentLoop({
     workspace,
     model: args.model,
@@ -137,10 +148,38 @@ async function main(): Promise<void> {
     gate,
     session,
     contextFilesContent: contextFiles.content,
-    skillsContent: formatSkillsForPrompt(skills),
+    skillsContent: formatSkillsForPrompt(skillsForInjection),
     emit,
     thinkingLevel: args.thinking,
     contextWindow: resolveContextWindowWithCatalog(args.model, args.contextWindow),
+    untrustedWorkspace: !args.trusted,
+    subagentRunner: { interruptAll: () => subagentHolder.runner?.interruptAll() },
+  });
+  const subagentRunner = new SubagentRunner({
+    workspace,
+    provider,
+    model: args.model,
+    getTools: () => [...loop.tools],
+    gate,
+    broker: loop.broker,
+    contextFilesContent: contextFiles.content,
+    skillsContent: formatSkillsForPrompt(skillsForInjection),
+    contextWindow: resolveContextWindowWithCatalog(args.model, args.contextWindow),
+    thinkingLevel: args.thinking,
+    untrustedWorkspace: !args.trusted,
+    emit,
+  });
+  subagentHolder.runner = subagentRunner;
+  const subagentTool = createSubagentTool(subagentRunner);
+  const allTools = [...builtinTools, subagentTool];
+  loop.setTools(allTools);
+
+  // MCP (v2-② Part2): 内置工具 (含 subagent) + 动态 MCP 工具; 状态/工具变化实时推送事件
+  const mcp = new McpManager({
+    baseTools: allTools,
+    onToolsChanged: (tools) => loop.setTools(tools),
+    onStatus: (servers) => emit({ type: "mcp_status", servers }),
+    log: (line) => process.stderr.write(`ki-mcp ${line}\n`),
   });
 
   const contextWindow = resolveContextWindowWithCatalog(args.model, args.contextWindow);
@@ -151,13 +190,14 @@ async function main(): Promise<void> {
     getSession: () => loop.session,
     emit,
     contextWindow,
-    skills,
+    skills: allSkills, // 未信任时也展示 (含项目技能), 仅不注入系统提示
+    workspaceTrusted: args.trusted,
     mcp,
   });
 
   server.start();
   process.stderr.write(
-    `ki-kernel ready: workspace=${workspace} model=${args.model} thinking=${args.thinking} contextWindow=${contextWindow} skills=${skills.length} session=${session?.sessionFile ?? "(无, 懒创建)"}\n`,
+    `ki-kernel ready: workspace=${workspace} model=${args.model} thinking=${args.thinking} contextWindow=${contextWindow} trusted=${args.trusted} skills=${allSkills.length} session=${session?.sessionFile ?? "(无, 懒创建)"}\n`,
   );
 
   // MCP 配置加载 (非阻塞; 失败不影响内核启动)

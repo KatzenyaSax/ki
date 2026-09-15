@@ -1,6 +1,6 @@
 # 工具系统设计 (v2-②, Part 1 + Part 2 IMPLEMENTED)
 
-## 内置工具清单 (9 个)
+## 内置工具清单 (9 个 + subagent)
 
 | 工具 | 只读 | 说明 |
 |---|---|---|
@@ -9,6 +9,7 @@
 | bash | **动态** | 只读命令白名单自动执行; 其余确认 |
 | **web_fetch** | ✅ 自动 | 抓取 URL → 纯文本 (去 script/style/标签, 解实体, 100k 上限) |
 | **web_search** | ✅ 自动 | 联网搜索, 后端链见下 |
+| **subagent** | ❌ 确认 | 派发子代理 (v3-0004: 独立上下文/禁嵌套/只回结论); 工厂形式组装, 详见 docs/design/subagent.md |
 
 ## web_search 后端链
 
@@ -27,7 +28,16 @@ TAVILY_API_KEY 存在 → Tavily (api.tavily.com)
 - `Tool.isReadOnly` 支持函数形式 `(params) => boolean` — bash 按命令内容动态判定
 - 白名单: `git status/diff/log/show/branch/...`、`ls/cat/head/tail/wc/find/grep/rg`、`echo`、`--version/--help`、`pwd/whoami/date` 等
 - **保守原则**: 命令含任何组合/重定向/替换符 (`; & | < > \` $`) 一律不可信 → 走确认（防 `cat x; rm y` 注入）
+- **v3 边界检查**: 即使命中白名单, 命令串含秘密路径/工作区外引用也升级为敏感确认 (见 security.md)
 - 实测: `git status --short` 免确认执行, 0 次弹窗
+
+## v3 安全增补: 结果来源标注与污染 (0003)
+
+- `ToolResult.contextSources`: 工具自身声明本次结果引入的不可信来源
+  - web_fetch / web_search → `{kind:"web", label}`
+  - MCP 工具包装 → `{kind:"mcp", label: 服务器名}`
+- 出界 read 的污染来源由内核 `assessToolCall` 评定后登记 (工具不感知安全策略)
+- `ToolContext.toolCallId`: 子代理事件转发需要与父卡片关联 (v3-0004)
 
 ## 验证
 

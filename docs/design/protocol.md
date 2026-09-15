@@ -1,19 +1,23 @@
-# 协议 Schema — AgentEvent 与 RPC 消息 (草案 v0.1)
+# 协议 Schema — AgentEvent 与 RPC 消息 (v0.2)
 
 > 对应架构: ARCHITECTURE.md (RPC 一等公民, ADR-0001)。分帧: JSONL, LF 唯一分隔符 (R5-1)。
 > 后续增补: `auto_approve` 事件 (R4-2 状态条) 与 `set_auto_approve` 请求, 已入 v0.1 类型。
+> v3 增补: `confirm_request` 敏感字段 (0003) 与 `subagent_event` 转发 (0004)。
 > 线格式: 每行一个 JSON 对象, `type` 为判别字段, 扁平结构 (与 pi RPC 同构)。
 
 ## 握手
 
 ```jsonc
 // 内核启动, 首条消息 (仅一次)
-{ "type": "hello", "version": "1.0", "cwd": "/path", "sessionFile": "/path/s.jsonl" }
+{ "type": "hello", "version": "1.0", "cwd": "/path", "sessionFile": "/path/s.jsonl",
+  "contextWindow": 200000, "trusted": true }
 
 // 前端回复
 { "type": "hello_ack", "version": "1.0" }
 // 版本不匹配: 只警告不阻塞 (R5-3)
 ```
+
+`trusted` (v3-0003): 工作空间信任状态; false 时项目级上下文文件与项目技能未注入 (仅展示), UI 显示未信任横幅。
 
 ## AgentEvent (内核→前端, 单向推送)
 
@@ -30,8 +34,9 @@ type AgentEvent =
   | { type: "message_complete"; turnId: string; messageId: string }
 
   // 工具调用: 卡片单一事实源 (R6-2)
-  | { type: "tool_call"; turnId: string; toolCallId: string;
+  | { type: "tool_call"; turnId: string; toolCallId: string; messageId: string;
       tool: ToolName; params: unknown; summary: string }      // summary = 大白话动作, 卡片标题
+                                                             // messageId: 发起调用的助手消息 (卡片归属; 纯工具回复无文本也能建占位)
   | { type: "tool_status"; turnId: string; toolCallId: string;
       status: "queued" | "waiting_confirm" | "running" | "done" | "failed" | "rejected";
       error?: string }
@@ -40,8 +45,14 @@ type AgentEvent =
 
   // 确认弹窗 (R4-1: 无限挂起, 挂起中可 interrupt)
   // R7-1: 复用 toolCallId 与卡片关联, 弹窗是卡片的投影 (单一事实源), 不重复发送工具信息
+  // v3-0003: 敏感确认携带原因与污染来源; sensitive=true 时前端不提供"本次会话全部允许"
   | { type: "confirm_request"; confirmId: string; toolCallId: string;
-      tool: ToolName; summary: string; params: unknown }
+      tool: ToolName; summary: string; params: unknown;
+      sensitive?: boolean; reasons?: SensitiveReason[]; contextSources?: ContextSource[] }
+
+  // 子代理事件转发 (v3-0004): 子循环的 AgentEvent 原样包一层, 与父卡片 toolCallId 关联
+  // 子代理的 confirm_request 也在此流中, 前端弹窗与主循环一致 (应答汇入同一确认注册表)
+  | { type: "subagent_event"; toolCallId: string; event: AgentEvent }
 
   // 轮结束与中断
   | { type: "agent_done"; turnId: string; usage: Usage }
@@ -67,6 +78,12 @@ type AgentEvent =
   | { type: "mcp_status"; servers: McpServerInfo[] }
 
 type Usage = { inputTokens: number; outputTokens: number; cacheRead?: number; cacheWrite?: number }
+
+// v3-0003 安全模型类型
+// ContextSource = 引入不可信外部内容的操作 (web 抓取 / MCP 外部输出 / 工作区外 read / 未信任项目文档)
+type ContextSource = { kind: "web" | "mcp" | "file"; label: string }
+// 敏感原因: 秘密路径 ∨ 工作区外 ∨ 上下文已污染 (任一命中 → 强制确认)
+type SensitiveReason = "secret" | "outside" | "contaminated"
 
 // MCP 服务器配置 (settings.mcpServers 持久化; 内核 --mcp-config 读取 / set_mcp_servers 热更新)
 type McpServerConfig = {
@@ -124,6 +141,7 @@ type Response =
 - **顺序**: 内核单进程顺序推送, 事件天然有序, 无需序号 (R5-3: 每事件落盘)。
 - **resume**: 响应 `data` 携带完整会话消息列表, 前端**清空重绘** (简单可靠, 不做增量同步)。
 - **崩溃半途轮**: 丢弃 (R7-2) —— resume 只恢复已落盘的完整事件, 未完成 turn 不呈现, 用户自行重发; 不做自动恢复重试 (避免重复执行工具副作用)。
+- **污染持久化 (v3-0003)**: 污染来源作为 `taint` 条目落盘 JSONL, resume 后写工具仍按已污染判定; 子代理会话仅内存不落盘 (v3-0004)。
 
 ## 启动就绪握手 (main ↔ renderer, v2 修复)
 

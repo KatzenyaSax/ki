@@ -127,11 +127,11 @@ test("MCP Manager: 前缀命名/只读判定/热更新/失败服务器不上抛"
     // 名字非法字符 (. → _) 清洗 + 真实调用
     const probe = tools.find((t) => t.name === "mcp__echo-server__env_probe")!;
     assert.ok(probe, "env.probe 应清洗为 env_probe");
-    assert.equal((await probe.execute({}, { cwd: process.cwd(), signal: sig() })).content, "env=hello-env");
+    assert.equal((await probe.execute({}, { cwd: process.cwd(), signal: sig(), toolCallId: "test-call" })).content, "env=hello-env");
 
     // 工具执行失败 → ToolResult.isError (不抛异常)
     const failTool = tools.find((t) => t.name === "mcp__echo-server__fail")!;
-    const failed = await failTool.execute({}, { cwd: process.cwd(), signal: sig() });
+    const failed = await failTool.execute({}, { cwd: process.cwd(), signal: sig(), toolCallId: "test-call" });
     assert.equal(failed.isError, true);
 
     // 热更新: 停用服务器 → 工具集回落

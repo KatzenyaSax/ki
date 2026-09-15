@@ -1,4 +1,4 @@
-import type { ToolName } from "@ki/shared";
+import type { ContextSource, ToolName } from "@ki/shared";
 
 /** 工具层: 每个工具 = {name, schema, execute} (ARCHITECTURE.md) */
 
@@ -7,11 +7,15 @@ export interface ToolResult {
   truncated?: boolean;
   /** true → 卡片显示 ❌ (工具自身标记失败, 如 bash 非零退出) */
   isError?: boolean;
+  /** 该结果引入的不可信外部上下文来源 (v3-0003: web/MCP 等; 内核据此登记污染) */
+  contextSources?: ContextSource[];
 }
 
 export interface ToolContext {
   cwd: string;
   signal: AbortSignal;
+  /** 当前工具调用 id (子代理事件转发等需要与卡片关联的场景使用) */
+  toolCallId: string;
 }
 
 export interface Tool {

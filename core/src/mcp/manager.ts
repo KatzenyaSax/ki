@@ -207,7 +207,8 @@ function buildTool(entry: Entry, client: McpClient, def: McpToolDef, qualified: 
     async execute(params, ctx) {
       const res = await client.call(def.name, params, ctx.signal);
       const { content, truncated } = capText(res.content);
-      return { content, truncated, isError: res.isError };
+      // v3-0003: MCP 输出视为外部内容 → 污染来源
+      return { content, truncated, isError: res.isError, contextSources: [{ kind: "mcp", label: server }] };
     },
   };
 }

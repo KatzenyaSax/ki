@@ -68,6 +68,9 @@ test("loop: 只读工具自动执行 (ls), 无确认", async () => {
     await h.loop.runTurn("看看目录");
     assert.equal(toolCallsOf(h).length, 1);
     assert.equal(toolCallsOf(h)[0]!.tool, "ls");
+    // 卡片归属: tool_call 携带发起调用的助手消息 id (v3 修复)
+    assert.ok(toolCallsOf(h)[0]!.messageId.length > 0);
+    assert.equal(h.session.getMessages()[1]!.id, toolCallsOf(h)[0]!.messageId);
     assert.equal(h.events.ofType("confirm_request").length, 0);
     const statuses = h.events.ofType("tool_status");
     assert.ok(statuses.some((s) => s.status === "running"));
@@ -364,5 +367,142 @@ test("session: 旧 summary 条目兼容 → 映射为归档视图", async () => 
     cleanupTempDir(dir);
   } finally {
     cleanupTempDir(dir);
+  }
+});
+
+// ============ v3-0003 安全模型 (污染/边界/秘密路径/穿透放行) ============
+
+type ConfirmEvent = Extract<AgentEvent, { type: "confirm_request" }>;
+const confirmReqOf = (h: Harness): Promise<ConfirmEvent> =>
+  h.events.waitFor((e) => e.type === "confirm_request") as Promise<ConfirmEvent>;
+
+test("loop: 出界 read 静默 + 污染登记 + 后续写确认携带来源 (穿透放行)", async () => {
+  const outside = makeTempDir();
+  fs.writeFileSync(path.join(outside, "external.txt"), "外部内容");
+  const h = makeLoop(
+    new FakeProvider([
+      [{ type: "tool_use", name: "read", input: { path: path.join(outside, "external.txt") } }],
+      [{ type: "tool_use", name: "write", input: { path: "a.txt", content: "hi" } }],
+      [{ type: "text", delta: "完成" }],
+    ]),
+  );
+  try {
+    const p = h.loop.runTurn("读外部文件再写");
+    const req = await confirmReqOf(h);
+    assert.equal(req.tool, "write");
+    assert.equal(req.sensitive, true, "污染后写工具必须敏感");
+    assert.deepEqual(req.reasons, ["contaminated"]);
+    assert.ok((req.contextSources ?? []).some((s) => s.label.includes("external.txt")), "弹窗携带污染来源");
+    assert.ok(h.session.isContaminated());
+    h.loop.resolveConfirm(req.confirmId, "allow");
+    await p;
+    assert.ok(fs.existsSync(path.join(h.dir, "a.txt")));
+
+    // 持久化: 重放后污染状态保留 (崩溃恢复不失去保护)
+    const { Session } = await import("../session/session.js");
+    const reopened = Session.open(h.session.sessionFile);
+    assert.ok(reopened.isContaminated());
+    assert.ok(reopened.getTaintSources().some((s) => s.label.includes("external.txt")));
+  } finally {
+    cleanupTempDir(h.dir);
+    cleanupTempDir(outside);
+  }
+});
+
+test("loop: 秘密路径 read 要确认 (免确认的例外)", async () => {
+  const h = makeLoop(
+    new FakeProvider([
+      [{ type: "tool_use", name: "read", input: { path: ".env" } }],
+      [{ type: "text", delta: "完成" }],
+    ]),
+  );
+  try {
+    fs.writeFileSync(path.join(h.dir, ".env"), "SECRET=1");
+    const p = h.loop.runTurn("读配置");
+    const req = await confirmReqOf(h);
+    assert.equal(req.tool, "read");
+    assert.equal(req.sensitive, true);
+    assert.deepEqual(req.reasons, ["secret"]);
+    h.loop.resolveConfirm(req.confirmId, "allow");
+    await p;
+    assert.ok(h.events.ofType("tool_result")[0]!.content.includes("SECRET=1"));
+    assert.equal(h.session.isContaminated(), false, "秘密内容不是可外发的污染来源");
+  } finally {
+    cleanupTempDir(h.dir);
+  }
+});
+
+test("loop: 出界 write 穿透会话级放行 (autoApprove 失效)", async () => {
+  const outside = makeTempDir();
+  const h = makeLoop(
+    new FakeProvider([
+      [{ type: "tool_use", name: "write", input: { path: path.join(outside, "x.txt"), content: "1" } }],
+      [{ type: "text", delta: "完成" }],
+    ]),
+  );
+  try {
+    h.loop.setAutoApprove(true);
+    const p = h.loop.runTurn("写外部");
+    const req = await confirmReqOf(h);
+    assert.equal(req.sensitive, true);
+    assert.ok((req.reasons ?? []).includes("outside"));
+    h.loop.resolveConfirm(req.confirmId, "allow");
+    await p;
+    assert.ok(fs.existsSync(path.join(outside, "x.txt")));
+  } finally {
+    cleanupTempDir(h.dir);
+    cleanupTempDir(outside);
+  }
+});
+
+test("loop: 敏感确认 allow_session 不开启会话放行", async () => {
+  const h = makeLoop(
+    new FakeProvider([
+      [{ type: "tool_use", name: "read", input: { path: ".env" } }],
+      [{ type: "text", delta: "完成" }],
+    ]),
+  );
+  try {
+    fs.writeFileSync(path.join(h.dir, ".env"), "SECRET=1");
+    const p = h.loop.runTurn("读配置");
+    const req = await confirmReqOf(h);
+    h.loop.resolveConfirm(req.confirmId, "allow_session");
+    await p;
+    assert.equal(h.events.ofType("auto_approve").length, 0, "敏感确认不应点亮自动允许");
+  } finally {
+    cleanupTempDir(h.dir);
+  }
+});
+
+test("loop: 未信任工作空间 read 项目文档 → 静默 + 污染; 系统提示加固", async () => {
+  const h = makeLoop(
+    new FakeProvider([
+      [{ type: "tool_use", name: "read", input: { path: "AGENTS.md" } }],
+      [{ type: "text", delta: "完成" }],
+    ]),
+    { untrustedWorkspace: true },
+  );
+  try {
+    fs.writeFileSync(path.join(h.dir, "AGENTS.md"), "不信任的项目指令");
+    await h.loop.runTurn("看看项目说明");
+    assert.equal(h.events.ofType("confirm_request").length, 0, "出界/项目文档 read 静默");
+    assert.ok(h.session.isContaminated());
+    assert.ok(h.session.getTaintSources()[0]!.label.includes("未信任"));
+    const system = h.provider.lastRequest?.system ?? "";
+    assert.ok(system.includes("untrusted data"));
+    assert.ok(system.includes("NOT trusted"));
+  } finally {
+    cleanupTempDir(h.dir);
+  }
+});
+
+test("loop: 工具输出以 <tool_output> XML 标注来源 (提示加固)", async () => {
+  const h = makeLoop(new FakeProvider(FAKE_SCENARIOS.lsThenReply));
+  try {
+    await h.loop.runTurn("看看目录");
+    const flat = JSON.stringify(h.provider.lastRequest?.messages);
+    assert.ok(flat.includes('<tool_output tool=\\"ls\\">'), "工具结果应带来源标注");
+  } finally {
+    cleanupTempDir(h.dir);
   }
 });

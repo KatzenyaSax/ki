@@ -115,3 +115,20 @@
 
 - **会话**: 新会话按钮 + 自动标题列表（首条消息+时间）+ 删除（二次确认）。重命名/跨会话上下文是 C 级。
 - **设置**: API key（含测试连接按钮）+ 模型选择（sonnet 默认/opus/haiku）。进阶项 C 级。
+
+## V3-0003: 敏感确认与污染追踪 (IMPLEMENTED)
+
+- **权限门三态** (`ToolAccess: read | write | sensitive`): read 自动; write 可被会话级放行穿透; sensitive 强制确认 (`isReadOnly`/`autoApprove` 两条快速通道失效)。
+- **敏感判定** = 秘密路径 ∨ 工作区外 ∨ 上下文已污染 (`security/policy.ts#assessToolCall`)。
+- **read 例外**: 出界 read 静默但登记污染; 秘密路径 read 要确认 (免确认的例外)。
+- **污染**: web/MCP/出界 read/未信任项目文档 → `Session taint` 条目持久化 (JSONL), resume 后保留; 写工具确认携带 `contextSources` 来源提示。
+- **提示加固**: 工具结果发模型时包 `<tool_output tool="…">`, 系统提示声明其为不可信数据。
+- 完整设计: docs/design/security.md。
+
+## V3-0004: 子代理循环 (IMPLEMENTED)
+
+- `subagent(task)` 工具 → 独立上下文子 `AgentLoop` (内存 Session, 全套工具禁嵌套)。
+- 共享 `PermissionGate`/`ConfirmBroker`: autoApprove 穿透; 敏感确认仍然生效且经主循环应答。
+- 子事件经 `subagent_event` 包一层转发; 结论作为主对话工具结果写入。
+- 防爆: 轮次上限 30 + 超时 10min + `interrupt()` 传播。
+- 完整设计: docs/design/subagent.md。

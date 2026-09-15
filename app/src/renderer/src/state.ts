@@ -9,6 +9,7 @@ import type {
   SkillInfo,
   ThinkingLevel,
   ToolName,
+  ToolStatus,
   Usage,
   WorkspaceSummary,
 } from "@ki/shared";
@@ -27,6 +28,16 @@ export interface ToolCardState {
   status: "queued" | "waiting_confirm" | "running" | "done" | "failed" | "rejected";
   error?: string;
   result?: { content: string; truncated?: boolean };
+  /** 子代理进度 (v3-0004: tool === "subagent" 时, 由 subagent_event 驱动) */
+  sub?: SubagentCardState;
+}
+
+/** 子代理折叠卡片内容 (ADR-0004): 任务 → 结论, 可展开工具序列 */
+export interface SubagentCardState {
+  /** 子循环流式文本 (结论文本, 完成后由父卡片 result 定稿) */
+  text: string;
+  tools: { id: string; tool: ToolName; summary: string; status: ToolStatus; error?: string }[];
+  phase: "running" | "done" | "error";
 }
 
 export interface Notice {
@@ -80,6 +91,8 @@ export interface UiState {
   skills: SkillInfo[];
   /** MCP 服务器状态 (v2-② Part2; 内核 mcp_status 事件驱动) */
   mcpServers: McpServerInfo[];
+  /** 工作空间信任 (v3-0003; hello.trusted 驱动): false 时项目配置/技能只展示不注入 */
+  workspaceTrusted: boolean;
   /** 信息面板: 技能/命令列表/模型选择 (v2-③④) */
   infoPanel: "skills" | "help" | "providers" | null;
   /** 切换工作空间后待恢复的会话文件; "new" = 开新会话 */
@@ -121,13 +134,14 @@ const initialState: UiState = {
   workspaces: [],
   skills: [],
   mcpServers: [],
+  workspaceTrusted: true,
   infoPanel: null,
   pendingResume: null,
 };
 
 export type Action =
   | { type: "event"; event: AgentEvent }
-  | { type: "hello"; sessionFile: string }
+  | { type: "hello"; sessionFile: string; trusted?: boolean }
   | { type: "hello-meta"; contextWindow?: number }
   | { type: "response"; msg: Response }
   | { type: "status"; status: KernelStatus; detail?: string }
@@ -143,6 +157,7 @@ export type Action =
   | { type: "local-user-msg"; text: string }
   | { type: "notice"; notice: Notice }
   | { type: "thinking"; level: ThinkingLevel }
+  | { type: "workspace-trusted"; trusted: boolean }
   | { type: "confirm-resolved" }
   | { type: "auto-approve"; on: boolean }
   | { type: "dismiss-notice"; id: string };
@@ -155,11 +170,53 @@ const notice = (kind: Notice["kind"], text: string): Notice => ({
 
 let localSeq = 0;
 
+/** 子代理事件融入父卡片 (phase/tools/文本), confirm/auto_approve 上浮到主界面 (v3-0004) */
+function applySubagentEvent(state: UiState, parentId: string, event: AgentEvent): UiState {
+  const card = state.cards[parentId];
+  let next = state;
+  if (card) {
+    const sub = card.sub ?? { text: "", tools: [], phase: "running" as const };
+    let patch: Partial<SubagentCardState> = {};
+    switch (event.type) {
+      case "message_delta":
+        patch = { text: sub.text + event.delta, phase: "running" };
+        break;
+      case "tool_call":
+        patch = {
+          tools: [...sub.tools, { id: event.toolCallId, tool: event.tool, summary: event.summary, status: "queued" }],
+          phase: "running",
+        };
+        break;
+      case "tool_status": {
+        const tools = sub.tools.map((t) =>
+          t.id === event.toolCallId ? { ...t, status: event.status, error: event.error ?? t.error } : t,
+        );
+        patch = { tools };
+        break;
+      }
+      case "agent_done":
+        patch = { phase: "done" };
+        break;
+      case "interrupted":
+      case "error":
+        patch = { phase: "error" };
+        break;
+      default:
+        break;
+    }
+    next = { ...state, cards: { ...state.cards, [parentId]: { ...card, sub: { ...sub, ...patch } } } };
+  }
+  // 子代理确认弹窗 / 放行状态与主循环同权重 (弹窗是卡片的投影)
+  if (event.type === "confirm_request") next = { ...next, pendingConfirm: event };
+  if (event.type === "auto_approve") next = { ...next, autoApprove: event.on };
+  return next;
+}
+
 export function reducer(state: UiState, action: Action): UiState {
   switch (action.type) {
     case "hello":
-      // 新内核就绪: 防御性重置 busy/弹窗 (崩溃重启后不会卡死)
-      return { ...state, sessionFile: action.sessionFile, busy: false, pendingConfirm: null };
+      // 新内核就绪: 防御性重置 busy/弹窗 (崩溃重启后不会卡死); trusted 驱动未信任横幅
+      return { ...state, sessionFile: action.sessionFile, workspaceTrusted: action.trusted ?? state.workspaceTrusted, busy: false, pendingConfirm: null };
 
     case "hello-meta":
       return { ...state, contextWindow: action.contextWindow ?? state.contextWindow };
@@ -206,7 +263,24 @@ export function reducer(state: UiState, action: Action): UiState {
             params: e.params,
             status: "queued",
           };
-          return { ...state, cards, toolLabel: e.summary };
+          // 卡片归属: 关联发起调用的助手消息 (纯工具回复无文本时也要能建立消息占位)
+          const messages = [...state.messages];
+          let msg = messages.find((m) => m.id === e.messageId);
+          if (!msg) {
+            msg = { id: e.messageId, role: "assistant", text: "", ts: Date.now(), toolCalls: [] };
+            messages.push(msg);
+          }
+          if (msg.role === "assistant" && !msg.toolCalls.some((t) => t.id === e.toolCallId)) {
+            const idx = messages.findIndex((m) => m.id === e.messageId);
+            messages[idx] = {
+              ...msg,
+              toolCalls: [
+                ...msg.toolCalls,
+                { id: e.toolCallId, tool: e.tool, params: e.params, summary: e.summary, status: "queued" },
+              ],
+            };
+          }
+          return { ...state, messages, cards, toolLabel: e.summary };
         }
         case "tool_status": {
           const card = state.cards[e.toolCallId];
@@ -228,6 +302,9 @@ export function reducer(state: UiState, action: Action): UiState {
         }
         case "confirm_request":
           return { ...state, pendingConfirm: e };
+
+        case "subagent_event":
+          return applySubagentEvent(state, e.toolCallId, e.event);
 
         case "auto_approve":
           return { ...state, autoApprove: e.on };
@@ -285,6 +362,21 @@ export function reducer(state: UiState, action: Action): UiState {
           | undefined;
         if (data?.session) {
           // resume / new_session: 清空重绘 (R7-2); usage/lastInput 从持久化恢复 (重启后不归零)
+          // 历史工具卡片从会话消息重建 (结论/状态可见; 子代理结论作为工具结果持久化)
+          const cards: Record<string, ToolCardState> = {};
+          for (const m of data.session.messages) {
+            if (m.role !== "assistant") continue;
+            for (const tc of m.toolCalls) {
+              cards[tc.id] = {
+                id: tc.id,
+                tool: tc.tool,
+                summary: tc.summary,
+                params: tc.params,
+                status: tc.status,
+                result: tc.result,
+              };
+            }
+          }
           return {
             ...state,
             messages: data.session.messages,
@@ -292,7 +384,7 @@ export function reducer(state: UiState, action: Action): UiState {
             sessionFile: data.session.sessionFile,
             usage: data.session.usage ?? state.usage,
             lastInput: data.session.lastInput ?? state.lastInput,
-            cards: {},
+            cards,
             thinkingMap: {},
                   streamingId: null,
             busy: false,
@@ -359,6 +451,10 @@ export function reducer(state: UiState, action: Action): UiState {
     case "thinking":
       return { ...state, thinking: action.level };
 
+    case "workspace-trusted":
+      // 即时反馈; 主进程重启内核后 hello 会带着权威状态回来
+      return { ...state, workspaceTrusted: action.trusted };
+
     case "set-settings-view":
       return { ...state, showSettings: action.on };
 
@@ -414,6 +510,8 @@ export interface KiApp {
   saveProviders: (providers: ProviderConfig[], activeProviderId?: string) => void;
   /** 保存 MCP 服务器列表 (v2-② Part2; 主进程热更新内核, 不重启) */
   saveMcpServers: (servers: McpServerConfig[]) => void;
+  /** 设置当前工作空间信任 (v3-0003; 主进程重启内核使注入生效) */
+  setWorkspaceTrust: (trusted: boolean) => void;
   /** 重连 MCP 服务器 (缺省 = 全部) */
   reconnectMcp: (id?: string) => void;
   /** 本地提示条 */
@@ -450,7 +548,7 @@ export function useKiApp(): KiApp {
     const unsubEvent = window.ki.onEvent((msg) => {
       const m = msg as { type: string; sessionFile?: string; id?: string; contextWindow?: number } & Record<string, unknown>;
       if (m.type === "hello") {
-        dispatch({ type: "hello", sessionFile: String(m.sessionFile ?? "") });
+        dispatch({ type: "hello", sessionFile: String(m.sessionFile ?? ""), trusted: m.trusted as boolean | undefined });
         dispatch({ type: "hello-meta", contextWindow: m.contextWindow });
         if (!resumed || pendingResumeRef.current) {
           // 工作空间切换后: 恢复目标会话 / 开新会话; 首次启动: 默认恢复最近会话
@@ -621,6 +719,14 @@ export function useKiApp(): KiApp {
   /** MCP 重连 (缺省全部) */
   const reconnectMcp = useCallback((id?: string) => request("mcp_reconnect", id ? { serverId: id } : {}), [request]);
 
+  /** 设置当前工作空间信任 (v3-0003): 主进程保存并重启内核, hello 带回新状态 */
+  const setWorkspaceTrust = useCallback((trusted: boolean) => {
+    const ws = stateRef.current.workspace;
+    if (!ws) return;
+    dispatch({ type: "workspace-trusted", trusted });
+    void window.ki.setWorkspaceTrust(ws, trusted);
+  }, []);
+
   const notify = useCallback(
     (text: string) => dispatch({ type: "notice", notice: notice("info", text) }),
     [],
@@ -679,5 +785,5 @@ export function useKiApp(): KiApp {
     [switchWorkspace, request, refreshWorkspaces, refreshSettings],
   );
 
-  return { state, send, request, confirm, sendPrompt, interrupt, refreshSessions, newSession, resumeSession, deleteSession, setAutoApprove, dismissNotice, toggleSettings, refreshSettings, setThinking, invokeSkill, compact, openPanel, notify, setActiveProvider, saveProviders, saveMcpServers, reconnectMcp, refreshWorkspaces, switchWorkspace, createWorkspace, newSessionIn, deleteWorkspace };
+  return { state, send, request, confirm, sendPrompt, interrupt, refreshSessions, newSession, resumeSession, deleteSession, setAutoApprove, dismissNotice, toggleSettings, refreshSettings, setThinking, invokeSkill, compact, openPanel, notify, setActiveProvider, saveProviders, saveMcpServers, reconnectMcp, setWorkspaceTrust, refreshWorkspaces, switchWorkspace, createWorkspace, newSessionIn, deleteWorkspace };
 }

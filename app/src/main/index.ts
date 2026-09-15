@@ -71,6 +71,11 @@ function loadSettings(): KiSettings {
     delete s.contextWindow;
     saveSettings(s);
   }
+  // 迁移: v3 前已在使用的当前工作空间默认信任 (新目录由 workspace:pick/switch 询问; v3-0003)
+  if (s.workspace && (!s.workspaceTrust || s.workspaceTrust[s.workspace] === undefined)) {
+    s = { ...s, workspaceTrust: { ...(s.workspaceTrust ?? {}), [s.workspace]: true } };
+    saveSettings(s);
+  }
   return s;
 }
 
@@ -123,7 +128,34 @@ function startKernel(): void {
     thinkingLevel: s.thinkingLevel,
     tavilyApiKey: s.tavilyApiKey,
     mcpConfigPath: mcpConfigFile(),
+    // v3-0003: 内核不认识 settings, 信任状态由主进程显式传入 (缺省不信任)
+    workspaceTrusted: s.workspaceTrust?.[workspace] ?? false,
   });
+}
+
+/**
+ * 工作空间信任 (v3-0003): 首次打开某目录时询问, 结果持久化。
+ * 不信任时项目配置/技能不注入内核 (仅展示)。已声明过的目录直接返回。
+ */
+async function askWorkspaceTrust(target: string): Promise<boolean> {
+  const known = loadSettings().workspaceTrust?.[target];
+  if (known !== undefined) return known;
+  const result = await dialog.showMessageBox({
+    title: "工作空间信任",
+    type: "question",
+    buttons: ["信任项目配置", "不信任（更安全）"],
+    defaultId: 1,
+    cancelId: 1,
+    message: "是否信任此文件夹中的项目配置？",
+    detail:
+      "信任后，项目内的 AGENTS.md / CLAUDE.md 与 .ki/skills 技能会注入给 AI；\n" +
+      "不信任则仅在界面展示、不进入 AI 提示词。\n\n" +
+      "仅在项目来源可信（自己创建或可信来源）时选择信任。",
+  });
+  const trusted = result.response === 0;
+  const s = loadSettings();
+  saveSettings({ ...s, workspaceTrust: { ...(s.workspaceTrust ?? {}), [target]: trusted } });
+  return trusted;
 }
 
 function createWindow(): void {
@@ -235,16 +267,26 @@ ipcMain.handle("workspace:pick", async () => {
     buttonLabel: "选择此文件夹",
   });
   if (result.canceled || result.filePaths.length === 0) return null;
-  workspace = result.filePaths[0]!;
+  const picked = result.filePaths[0]!;
+  await askWorkspaceTrust(picked); // v3-0003: 首次打开先问信任
+  workspace = picked;
   saveSettings({ ...loadSettings(), workspace });
   startKernel();
   return workspace;
 });
 
-ipcMain.handle("workspace:switch", (_e, p: string) => {
+ipcMain.handle("workspace:switch", async (_e, p: string) => {
+  await askWorkspaceTrust(p); // v3-0003: 首次切换到此目录先问信任
   workspace = p;
   saveSettings({ ...loadSettings(), workspace });
   startKernel();
+});
+
+// v3-0003: 信任状态切换 → 保存并重启内核 (项目配置注入与否随之变化)
+ipcMain.handle("workspace:trust", (_e, p: string, trusted: boolean) => {
+  const s = loadSettings();
+  saveSettings({ ...s, workspaceTrust: { ...(s.workspaceTrust ?? {}), [p]: trusted } });
+  if (p === workspace) startKernel();
 });
 
 // ---- 生命周期 ----

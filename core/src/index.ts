@@ -3,6 +3,13 @@ export { AnthropicProvider, MODEL_ALIASES, resolveModel } from "./provider/anthr
 export type { Provider, ProviderEvent, ProviderMessage, StreamRequest, ToolDefinition } from "./provider/types.js";
 export { ProviderError } from "./provider/types.js";
 export { PermissionGate } from "./perm/gate.js";
+export type { ConfirmRequestPayload } from "./perm/gate.js";
+export { ConfirmBroker } from "./agent/confirm.js";
+export { assessToolCall } from "./security/policy.js";
+export { isSecretPath, isInsideWorkspace, bashPathRisk } from "./security/paths.js";
+export { SubagentRunner, SUBAGENT_MAX_TURNS, SUBAGENT_TIMEOUT_MS } from "./subagent/runner.js";
+export type { SubagentRunnerOptions, SubagentRunResult } from "./subagent/runner.js";
+export { createSubagentTool } from "./tools/subagent.js";
 export { builtinTools, summarizeToolCall } from "./tools/index.js";
 export type { Tool, ToolContext, ToolResult } from "./tools/index.js";
 export { Session, SessionManager, listAllWorkspaces, findWorkspaceDir } from "./session/session.js";

@@ -1420,3 +1420,88 @@ body {
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+
+/* ============ v3-0003 安全模型 UI ============ */
+
+/* 未信任工作空间横幅 */
+.trust-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 20px;
+  background: #eef2ff;
+  border-bottom: 1px solid #c7d2fe;
+  color: #3730a3;
+  font-size: 13px;
+}
+
+/* 敏感确认弹窗 */
+.dialog.sensitive {
+  border-color: #fca5a5;
+}
+
+.dialog-warning {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  color: #991b1b;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.dialog-sources {
+  margin: 6px 0 0 18px;
+  font-size: 12px;
+  color: #7f1d1d;
+}
+
+.dialog-sensitive-note {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #b45309;
+}
+
+/* ============ v3-0004 子代理折叠卡片 ============ */
+
+.subagent-live {
+  font-size: 12px;
+  color: var(--accent);
+  margin-left: auto;
+  margin-right: 8px;
+}
+
+.subagent-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 4px;
+}
+
+.subagent-tool-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  padding: 2px 0;
+  color: var(--text-dim);
+}
+
+.subagent-tool-summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.subagent-empty {
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+
+.subagent-output {
+  max-height: 180px;
+  overflow-y: auto;
+}
+

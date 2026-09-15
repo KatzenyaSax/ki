@@ -34,6 +34,26 @@ export type ToolStatus = "queued" | "waiting_confirm" | "running" | "done" | "fa
 /** 思考级别 (pi 同款): 控制 extended thinking 预算 */
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 
+// ============ 安全模型 (v3-0003: 遏制优先) ============
+
+/** 上下文来源 — 引入不可信外部内容的操作 (污染追踪; 确认弹窗携带来源提示) */
+export interface ContextSource {
+  kind: "web" | "mcp" | "file";
+  /** 人类可读描述 (URL / 服务器名 / 文件路径 / 说明) */
+  label: string;
+}
+
+/** 敏感原因: 秘密路径 ∨ 工作区外 ∨ 上下文已污染 (任一命中 → 敏感) */
+export type SensitiveReason = "secret" | "outside" | "contaminated";
+
+/**
+ * 权限门三态 (敏感判定结果):
+ * - read:      只读快速通道 — 自动放行 (出界 read 静默但计污染)
+ * - write:     普通确认 — 会话级放行可穿透
+ * - sensitive: 强制确认 — isReadOnly 与 autoApprove 两条快速通道全部失效
+ */
+export type ToolAccess = "read" | "write" | "sensitive";
+
 // ============ MCP (v2-② Part2: Model Context Protocol) ============
 
 /** MCP 传输方式: stdio=本地进程; http=Streamable HTTP (2025 规范); sse=旧版 HTTP+SSE (2024-11-05) */
@@ -79,13 +99,28 @@ export type AgentEvent =
   | { type: "thinking_delta"; turnId: string; messageId: string; delta: string }
   | { type: "message_complete"; turnId: string; messageId: string }
 
-  // 工具调用: 卡片单一事实源
-  | { type: "tool_call"; turnId: string; toolCallId: string; tool: ToolName; params: unknown; summary: string }
+  // 工具调用: 卡片单一事实源 (messageId 关联发起调用的助手消息, 纯工具回复也能建立卡片归属)
+  | { type: "tool_call"; turnId: string; toolCallId: string; messageId: string; tool: ToolName; params: unknown; summary: string }
   | { type: "tool_status"; turnId: string; toolCallId: string; status: ToolStatus; error?: string }
   | { type: "tool_result"; turnId: string; toolCallId: string; content: string; truncated?: boolean }
 
   // 确认弹窗 (复用 toolCallId 与卡片关联, 弹窗是卡片的投影)
-  | { type: "confirm_request"; confirmId: string; toolCallId: string; tool: ToolName; summary: string; params: unknown }
+  // v3-0003: 敏感确认携带原因与污染来源 (sensitive=true 时前端不提供"本次会话全部允许")
+  | {
+      type: "confirm_request";
+      confirmId: string;
+      toolCallId: string;
+      tool: ToolName;
+      summary: string;
+      params: unknown;
+      sensitive?: boolean;
+      reasons?: SensitiveReason[];
+      contextSources?: ContextSource[];
+    }
+
+  // 子代理事件转发 (v3-0004): 子循环的 AgentEvent 原样包一层, 前端据此渲染折叠卡片;
+  // 子代理的 confirm_request 也在此流中, 弹窗交互与主循环一致
+  | { type: "subagent_event"; toolCallId: string; event: AgentEvent }
 
   // 会话级放行状态变化 (R4-2: 前端常驻状态条)
   | { type: "auto_approve"; on: boolean }
@@ -159,6 +194,8 @@ export interface HelloMessage {
   sessionFile: string;
   capabilities?: string[];
   contextWindow?: number;
+  /** 工作空间信任状态 (v3-0003): false 时项目级上下文文件/技能未注入, 仅展示 */
+  trusted?: boolean;
 }
 
 export interface HelloAck {

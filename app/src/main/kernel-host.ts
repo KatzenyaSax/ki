@@ -33,6 +33,8 @@ export interface KernelStartOptions {
   tavilyApiKey?: string;
   /** MCP 服务器配置文件路径 (内核 --mcp-config 读取) */
   mcpConfigPath?: string;
+  /** 工作空间信任 (v3-0003): 内核据此决定项目配置/技能是否注入 */
+  workspaceTrusted?: boolean;
 }
 
 export class KernelHost {
@@ -80,6 +82,8 @@ export class KernelHost {
       ...(opts.thinkingLevel ? ["--thinking", opts.thinkingLevel] : []),
       ...(opts.tavilyApiKey ? ["--tavily-key", opts.tavilyApiKey] : []),
       ...(opts.mcpConfigPath ? ["--mcp-config", opts.mcpConfigPath] : []),
+      "--trusted",
+      opts.workspaceTrusted === false ? "false" : "true",
     ];
     let args: string[];
     let cwd: string;

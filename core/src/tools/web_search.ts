@@ -117,10 +117,12 @@ const webSearch: Tool = {
         results = await ddgSearch(query, n, ctx.signal);
       }
     }
-    if (results.length === 0) return { content: `搜索无结果 (${backend}): ${query}` };
+    if (results.length === 0) {
+      return { content: `搜索无结果 (${backend}): ${query}`, contextSources: [{ kind: "web", label: `搜索: ${query}` }] };
+    }
     const lines = results.map((r, i) => `${i + 1}. ${r.title}\n   ${r.url}${r.snippet ? `\n   ${r.snippet}` : ""}`);
     const { content, truncated } = capText(`[${backend}] 搜索: ${query}\n\n${lines.join("\n\n")}`);
-    return { content, truncated };
+    return { content, truncated, contextSources: [{ kind: "web", label: `搜索: ${query}` }] };
   },
 };
 

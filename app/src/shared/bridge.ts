@@ -29,6 +29,8 @@ export interface KiSettings {
   tavilyApiKey?: string;
   /** MCP 服务器列表 (v2-② Part2: 内核启动时连接, 保存后热更新) */
   mcpServers?: McpServerConfig[];
+  /** 工作空间信任声明 (v3-0003): 目录路径 → 是否信任项目配置 (AGENTS.md/.ki/skills) */
+  workspaceTrust?: Record<string, boolean>;
   workspace?: string | null;
   // ---- 旧版单配置字段 (仅迁移读, 迁移后删除) ----
   apiKey?: string;
@@ -60,4 +62,6 @@ export interface KiBridge {
   pickWorkspace(): Promise<string | null>;
   /** 切换工作空间: 保存设置并重启内核 (渲染层随后 resume) */
   switchWorkspace(path: string): Promise<void>;
+  /** 设置工作空间信任 (v3-0003): 保存并重启内核 (项目配置注入与否随之变化) */
+  setWorkspaceTrust(path: string, trusted: boolean): Promise<void>;
 }

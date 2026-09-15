@@ -23,6 +23,24 @@ export const FAKE_SCENARIOS = {
     [{ type: "tool_use", name: "write", input: { path: "out.txt", content: "hello" } }],
     [{ type: "text", delta: "已写入。" }],
   ],
+  /** v3 冒烟: 写敏感文件 (.env) → 敏感确认弹窗 */
+  writeSecret: [
+    [{ type: "tool_use", name: "write", input: { path: ".env", content: "KI_SMOKE=1\n" } }],
+    [{ type: "text", delta: "写入完成。" }],
+  ],
+  /** v3 冒烟: 出界 read (静默+污染) → 后续写确认携带污染来源 */
+  outsideThenWrite: [
+    [{ type: "tool_use", name: "read", input: { path: "../ki-v3-outside-probe.txt" } }],
+    [{ type: "tool_use", name: "write", input: { path: "a.txt", content: "from-outside\n" } }],
+    [{ type: "text", delta: "完成。" }],
+  ],
+  /** v3 冒烟: 子代理 (同一 FakeProvider 顺序推进: 父→子→子→父) */
+  subagentDemo: [
+    [{ type: "tool_use", name: "subagent", input: { task: "列出目录并给结论" } }],
+    [{ type: "tool_use", name: "ls", input: { path: "." } }],
+    [{ type: "text", delta: "子结论: 目录已查看" }],
+    [{ type: "text", delta: "主结论: 子代理已完成" }],
+  ],
 } satisfies Record<string, FakeStep[][]>;
 
 export class FakeProvider implements Provider {

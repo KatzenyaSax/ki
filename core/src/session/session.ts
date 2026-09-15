@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
-import type { SessionInfo, SessionMessage, SessionToolCall, ToolName, Usage, WorkspaceSummary } from "@ki/shared";
+import type { ContextSource, SessionInfo, SessionMessage, SessionToolCall, ToolName, Usage, WorkspaceSummary } from "@ki/shared";
 import { newId } from "../util/misc.js";
 
 /**
@@ -56,6 +56,8 @@ export type SessionEntry =
       archives: { from: number; to: number; text: string }[];
       evictBefore: number;
     }
+  // 上下文污染登记 (v3-0003): 引入不可信外部内容的操作 (web/MCP/出界 read/未信任项目文档)
+  | { id: string; parentId?: string; ts: number; kind: "taint"; sources: ContextSource[] }
   // 旧格式兼容: 单条摘要 (重放时映射为 view_state)
   | { id: string; parentId?: string; ts: number; kind: "summary"; text: string; from: number };
 
@@ -83,8 +85,15 @@ export class Session {
     archives: [],
     evictBefore: 0,
   };
+  /** 上下文污染来源 (去重累积; 持久化, 重放后污染状态不丢失) */
+  private taintSources: ContextSource[] = [];
 
-  private constructor(sessionFile: string, entries: SessionEntry[]) {
+  private constructor(
+    sessionFile: string,
+    entries: SessionEntry[],
+    /** false = 仅内存 (子代理会话, 不落盘; v3-0004) */
+    private readonly persist = true,
+  ) {
     this.sessionId = path.basename(sessionFile, ".jsonl");
     this.sessionFile = sessionFile;
     this.entries = entries;
@@ -99,6 +108,11 @@ export class Session {
     const s = new Session(file, [meta]);
     s.#flush(meta);
     return s;
+  }
+
+  /** 仅内存会话 (子代理): 不落盘、不参与 resume (v3-0004) */
+  static createInMemory(): Session {
+    return new Session("(memory)", [], false);
   }
 
   static open(file: string): Session {
@@ -207,6 +221,28 @@ export class Session {
     return this.viewState.archives.length > 0 || this.viewState.evictBefore > 0;
   }
 
+  // ---- 上下文污染 (v3-0003) ----
+
+  /** 登记不可信外部内容来源 (去重; 有新来源时持久化, 重放后污染状态保留) */
+  appendTaint(sources: ContextSource[]): void {
+    const fresh = sources.filter((s) => !this.taintSources.some((t) => t.kind === s.kind && t.label === s.label));
+    if (fresh.length === 0) return;
+    this.taintSources.push(...fresh);
+    const entry: SessionEntry = { id: newId(), ts: Date.now(), kind: "taint", sources: fresh };
+    this.entries.push(entry);
+    this.#flush(entry);
+  }
+
+  /** 全部污染来源快照 */
+  getTaintSources(): ContextSource[] {
+    return [...this.taintSources];
+  }
+
+  /** 上下文是否已污染 (写工具敏感判定的一环) */
+  isContaminated(): boolean {
+    return this.taintSources.length > 0;
+  }
+
   /** LLM 组装视图 (渐进式压缩): 归档条目 + 保留段 + 旧工具结果驱逐为占位 */
   getContextMessages(): SessionMessage[] {
     const { archives, evictBefore } = this.viewState;
@@ -269,8 +305,9 @@ export class Session {
     this.#flush(entry);
   }
 
-  /** 每事件落盘 (R5-3: 崩溃恢复的前提) */
+  /** 每事件落盘 (R5-3: 崩溃恢复的前提); 子代理内存会话不落盘 */
   #flush(entry: SessionEntry): void {
+    if (!this.persist) return;
     fs.appendFileSync(this.sessionFile, JSON.stringify(entry) + "\n", "utf8");
   }
 
@@ -323,6 +360,12 @@ export class Session {
       }
       case "view_state": {
         this.viewState = { archives: entry.archives, evictBefore: entry.evictBefore }; // 最后一条生效
+        break;
+      }
+      case "taint": {
+        for (const s of entry.sources) {
+          if (!this.taintSources.some((t) => t.kind === s.kind && t.label === s.label)) this.taintSources.push(s);
+        }
         break;
       }
       case "summary": {

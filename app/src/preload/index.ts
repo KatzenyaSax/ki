@@ -23,6 +23,7 @@ const bridge: KiBridge = {
   setSettings: (s) => ipcRenderer.invoke("settings:set", s),
   pickWorkspace: () => ipcRenderer.invoke("workspace:pick"),
   switchWorkspace: (path) => ipcRenderer.invoke("workspace:switch", path),
+  setWorkspaceTrust: (path, trusted) => ipcRenderer.invoke("workspace:trust", path, trusted),
 };
 
 contextBridge.exposeInMainWorld("ki", bridge);

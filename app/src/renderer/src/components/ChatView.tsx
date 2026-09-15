@@ -25,11 +25,13 @@ const STATUS_ICON: Record<ToolCardState["status"], string> = {
 
 function ToolCard({ card }: { card: ToolCardState }) {
   const [open, setOpen] = useState(false);
+  const isSubagent = card.tool === "subagent";
   return (
     <div className={`tool-card ${card.status}`}>
       <div className="tool-card-head" onClick={() => setOpen(!open)}>
         <span className="tool-status-icon">{STATUS_ICON[card.status]}</span>
         <span className="tool-summary">{card.summary}</span>
+        {isSubagent && card.sub && card.sub.phase === "running" && <span className="subagent-live">子代理执行中…</span>}
         <span className="tool-expand">{open ? "▾" : "▸"}</span>
       </div>
       {card.status === "waiting_confirm" && (
@@ -37,12 +39,32 @@ function ToolCard({ card }: { card: ToolCardState }) {
       )}
       {open && (
         <div className="tool-card-body">
+          {isSubagent && card.sub && (
+            <>
+              <div className="tool-card-label">子代理进度（独立上下文）</div>
+              <div className="subagent-timeline">
+                {card.sub.tools.length === 0 && <div className="subagent-empty">（尚未执行工具）</div>}
+                {card.sub.tools.map((t) => (
+                  <div className="subagent-tool-row" key={t.id}>
+                    <span className="tool-status-icon">{STATUS_ICON[t.status]}</span>
+                    <span className="subagent-tool-summary">{t.summary}</span>
+                  </div>
+                ))}
+              </div>
+              {card.sub.text.trim() && (
+                <>
+                  <div className="tool-card-label">子代理输出（中间过程）</div>
+                  <pre className="tool-card-pre subagent-output">{card.sub.text}</pre>
+                </>
+              )}
+            </>
+          )}
           <div className="tool-card-label">参数</div>
           <pre className="tool-card-pre">{JSON.stringify(card.params, null, 2)}</pre>
           {card.result && (
             <>
               <div className="tool-card-label">
-                输出{card.result.truncated ? "（已截断）" : ""}
+                {isSubagent ? "结论" : "输出"}{card.result.truncated ? "（已截断）" : ""}
               </div>
               <pre className="tool-card-pre">{card.result.content}</pre>
             </>
@@ -126,18 +148,44 @@ function NoticeRow({ n, onDismiss }: { n: Notice; onDismiss: (id: string) => voi
   );
 }
 
-// ============ 确认弹窗 (R4-1) ============
+// ============ 确认弹窗 (R4-1 + v3-0003 敏感确认) ============
+
+/** 敏感原因 → 大白话警告 */
+const SENSITIVE_TEXT: Record<string, string> = {
+  secret: "该操作涉及敏感文件（.env / .ssh / 凭据 / 私钥等）",
+  outside: "该操作位于当前项目文件夹之外",
+  contaminated: "本次对话已包含外部内容，该操作不会被「自动允许」跳过",
+};
 
 function ConfirmDialog({ app }: { app: KiApp }) {
   const { state, confirm } = app;
   const pending = state.pendingConfirm;
   if (!pending) return null;
+  const reasons = pending.sensitive ? (pending.reasons ?? ["secret"]) : [];
   return (
     <div className="dialog-backdrop">
-      <div className="dialog">
-        <div className="dialog-title">需要你的确认</div>
+      <div className={`dialog${pending.sensitive ? " sensitive" : ""}`}>
+        <div className="dialog-title">需要你的确认{pending.sensitive ? "（敏感操作）" : ""}</div>
         <div className="dialog-body">
           <p className="dialog-summary">AI 想要{pending.summary}</p>
+          {pending.sensitive && (
+            <div className="dialog-warning">
+              {reasons.map((r) => (
+                <div key={r}>
+                  ⚠ {SENSITIVE_TEXT[r] ?? r}
+                  {r === "contaminated" && pending.contextSources && pending.contextSources.length > 0 && (
+                    <ul className="dialog-sources">
+                      {pending.contextSources.slice(0, 5).map((s, i) => (
+                        <li key={i}>{s.label}</li>
+                      ))}
+                      {pending.contextSources.length > 5 && <li>…</li>}
+                    </ul>
+                  )}
+                </div>
+              ))}
+              <div className="dialog-sensitive-note">敏感操作不提供「本次会话全部允许」</div>
+            </div>
+          )}
           <details className="dialog-details">
             <summary>查看详情</summary>
             <pre>{JSON.stringify(pending.params, null, 2)}</pre>
@@ -147,9 +195,11 @@ function ConfirmDialog({ app }: { app: KiApp }) {
           <button className="btn danger" onClick={() => confirm("reject")}>
             拒绝
           </button>
-          <button className="btn ghost" onClick={() => confirm("allow_session")}>
-            本次会话全部允许
-          </button>
+          {!pending.sensitive && (
+            <button className="btn ghost" onClick={() => confirm("allow_session")}>
+              本次会话全部允许
+            </button>
+          )}
           <button className="btn primary" onClick={() => confirm("allow")}>
             允许
           </button>
@@ -495,9 +545,18 @@ export function ChatView({ app }: { app: KiApp }) {
 
       {state.autoApprove && (
         <div className="auto-approve-bar">
-          <span>⚡ 自动允许已开启 — AI 修改文件不再询问</span>
+          <span>⚡ 自动允许已开启 — 但敏感操作（项目外/敏感文件/含外部内容）仍会询问</span>
           <button className="btn ghost small" onClick={() => setAutoApprove(false)}>
             关闭
+          </button>
+        </div>
+      )}
+
+      {!state.workspaceTrusted && (
+        <div className="trust-banner">
+          <span>🔒 此工作空间未信任 — 项目配置（AGENTS.md）与项目技能未注入 AI，仅在界面展示</span>
+          <button className="btn ghost small" onClick={() => app.setWorkspaceTrust(true)}>
+            信任此项目
           </button>
         </div>
       )}

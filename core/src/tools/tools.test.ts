@@ -9,7 +9,7 @@ import type { Tool } from "./tool.js";
 import { makeTempDir, cleanupTempDir } from "../test-utils.js";
 
 const tool = (name: string): Tool => builtinTools.find((t) => t.name === name)!;
-const ctx = (cwd: string) => ({ cwd, signal: new AbortController().signal });
+const ctx = (cwd: string) => ({ cwd, signal: new AbortController().signal, toolCallId: "test-call" });
 
 test("工具: read/write/edit 基本流", async () => {
   const dir = makeTempDir();
