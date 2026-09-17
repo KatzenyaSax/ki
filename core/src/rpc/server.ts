@@ -214,7 +214,8 @@ export class RpcServer {
       }
       case "compact": {
         respond();
-        await this.deps.loop.forceCompact();
+        const instructions = (msg as { instructions?: unknown }).instructions;
+        await this.deps.loop.forceCompact(typeof instructions === "string" && instructions.trim() ? instructions.trim() : undefined);
         return;
       }
       case "list_mcp": {

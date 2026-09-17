@@ -17,7 +17,8 @@
     "test": "node --import tsx --test \"**/*.test.ts\"",
     "eval": "tsx scripts/eval.ts",
     "mcp:smoke": "tsx scripts/mcp-smoke.ts",
-    "smoke:v3": "tsx scripts/v3-smoke.ts"
+    "smoke:v3": "tsx scripts/v3-smoke.ts",
+    "smoke:compact": "tsx scripts/compact-smoke.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.50.0",

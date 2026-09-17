@@ -1,4 +1,5 @@
 import type { Provider, ProviderEvent, StreamRequest } from "./types.js";
+import { ProviderError } from "./types.js";
 import type { Usage } from "@ki/shared";
 import { sleep } from "../util/misc.js";
 
@@ -11,7 +12,9 @@ export type FakeStep =
   | { type: "text"; delta: string; delayMs?: number }
   | { type: "thinking"; delta: string; delayMs?: number }
   | { type: "tool_use"; name: string; input: unknown }
-  | { type: "usage"; usage: Partial<Usage> };
+  | { type: "usage"; usage: Partial<Usage> }
+  /** 模拟 provider 错误 (溢出恢复/重试测试用) */
+  | { type: "error"; message: string; retryable?: boolean; code?: "api" | "network" | "rate_limit" | "auth" };
 
 export const FAKE_SCENARIOS = {
   /** 纯文本回复 */
@@ -74,6 +77,8 @@ export class FakeProvider implements Provider {
           name: s.name,
           input: s.input,
         };
+      } else if (s.type === "error") {
+        throw new ProviderError(s.code ?? "api", s.message, s.retryable ?? false);
       } else if (s.type === "thinking") {
         yield { type: "thinking", delta: s.delta };
         if (s.delayMs) await sleep(s.delayMs);

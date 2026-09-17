@@ -36,8 +36,8 @@ export function buildCommands(app: KiApp): Command[] {
     },
     {
       name: "compact",
-      description: "压缩上下文（清理旧工具结果 / 归档早期对话）",
-      run: () => app.compact(),
+      description: "压缩上下文（可跟聚焦要求，如 /compact 保留数据库相关决策）",
+      run: (args) => app.compact(args.trim() || undefined),
     },
     {
       name: "model",

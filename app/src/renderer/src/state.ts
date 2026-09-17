@@ -500,8 +500,8 @@ export interface KiApp {
   setThinking: (level: ThinkingLevel) => void;
   /** 手动调用技能 (/skill:xxx) */
   invokeSkill: (name: string, task: string) => void;
-  /** 手动压缩 (/compact) */
-  compact: () => void;
+  /** 手动压缩 (/compact; instructions = 聚焦要求) */
+  compact: (instructions?: string) => void;
   /** 信息面板 (技能/命令列表) */
   openPanel: (panel: "skills" | "help" | "providers" | null) => void;
   /** 切换模型配置 (/model) */
@@ -679,7 +679,7 @@ export function useKiApp(): KiApp {
   );
 
   /** 手动压缩 (/compact) */
-  const compact = useCallback(() => request("compact"), [request]);
+  const compact = useCallback((instructions?: string) => request("compact", instructions ? { instructions } : {}), [request]);
 
   const openPanel = useCallback(
     (panel: "skills" | "help" | "providers" | null) => dispatch({ type: "info-panel", panel }),

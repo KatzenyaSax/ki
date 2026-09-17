@@ -14,7 +14,9 @@ import { summarizeToolCall } from "../tools/index.js";
 import { PermissionGate, type ConfirmRequestPayload } from "../perm/gate.js";
 import { ConfirmBroker } from "./confirm.js";
 import { assessToolCall } from "../security/policy.js";
+import { extractFileOps, mergeFileIndex } from "../context/file-index.js";
 import type { Session } from "../session/session.js";
+import type { SessionMessage } from "@ki/shared";
 import { estimateTokens, isAbortError, newId, sleep } from "../util/misc.js";
 
 /**
@@ -26,6 +28,15 @@ export const MAX_TURNS = 100; // 安全网 (R2-4)
 const MAX_RETRIES = 3; // R2-2: API 失败指数退避重试
 const COMPACT_THRESHOLD = 0.85; // R3-1: 接近上限主动压缩
 const COMPACT_KEEP_RATIO = 0.3; // R3-2: 保留最近 30%
+const KEEP_MAX_RATIO = 0.5; // 回合对齐后保留区上限 (超过则退让到更小边界)
+
+/** 上下文超限错误识别 (溢出恢复的前提): 不同 provider 文案不同, 保守多匹配 */
+export function isContextOverflowError(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  return /prompt is too long|context[_ -]?length|maximum context|too many tokens|exceeds? the (maximum )?(context|token)|input (is )?too long|reduce the length/.test(
+    msg,
+  );
+}
 
 export interface AgentLoopOptions {
   workspace: string;
@@ -64,7 +75,6 @@ export class AgentLoop {
   private compactedThisTurn = false;
   private thinkingLevel: ThinkingLevel = "medium";
   private lastInput = 0; // 最近一次调用的输入规模 (当前上下文占用)
-  private hasCompacted = false; // 会话级: 已压缩过不再触发 (视图已变小)
 
   constructor(private readonly opts: AgentLoopOptions) {
     this.thinkingLevel = opts.thinkingLevel ?? "medium";
@@ -95,7 +105,6 @@ export class AgentLoop {
     // 用量以持久化总账为基线 (重启后从 JSONL 恢复)
     this.usage = session.getUsage();
     this.compactedThisTurn = false;
-    this.hasCompacted = session.hasViewState(); // 重启后压缩视图已恢复 → 不再触发
   }
 
   /** R2-3: 用户中断 — 中止 LLM 请求, 杀 bash 子进程; 挂起的确认/子代理等同拒绝与中止 */
@@ -136,6 +145,7 @@ export class AgentLoop {
     if (this.busy) throw new Error("agent busy");
     if (!this.opts.session) throw new Error("no session"); // RPC 层保证: prompt 前已建会话
     this.busy = true;
+    this.compactedThisTurn = false; // 新一轮: 重置压缩防抖 (跨轮继续渐进压缩)
     this.abort = new AbortController();
     // 外部信号 (子代理: 父中止/超时) 接入本轮的 abort
     const external = opts?.signal;
@@ -187,6 +197,7 @@ export class AgentLoop {
 
   async #loop(turnId: string): Promise<void> {
     const maxTurns = this.opts.maxTurns ?? MAX_TURNS;
+    let overflowRetried = false; // 溢出恢复只允许一次
     for (let turns = 0; turns < maxTurns; turns++) {
       await this.#maybeCompact();
       const request = this.#buildRequest();
@@ -225,6 +236,14 @@ export class AgentLoop {
           }
           this.emit({ type: "interrupted", turnId, partialMessage: partialText || undefined });
           return;
+        }
+        // 溢出恢复 (借鉴 pi willRetry): 实际上下文超限 (估算失准/模型窗口变动) →
+        // 强制压缩后重试本 turn, 仅一次 (防死循环)
+        if (!overflowRetried && isContextOverflowError(err)) {
+          overflowRetried = true;
+          await this.#maybeCompact(true);
+          turns--; // 重试不消耗轮次预算
+          continue;
         }
         throw err;
       }
@@ -529,36 +548,34 @@ export class AgentLoop {
 
   // ---- compaction (v2 渐进式): 工具结果驱逐 → 结构化归档 → 合并 → 兜底截断 ----
 
-  /** 手动压缩 (/compact): 跳过阈值判断执行渐进式压缩 */
-  async forceCompact(): Promise<void> {
+  /** 手动压缩 (/compact): 跳过阈值判断执行渐进式压缩; instructions = 用户聚焦要求 */
+  async forceCompact(instructions?: string): Promise<void> {
     if (!this.opts.session) return;
-    this.compactedThisTurn = false;
-    this.hasCompacted = false;
-    await this.#maybeCompact(true);
+    await this.#maybeCompact(true, instructions);
   }
 
-  async #maybeCompact(force = false): Promise<void> {
-    if (this.compactedThisTurn || this.hasCompacted) return;
+  async #maybeCompact(force = false, instructions?: string): Promise<void> {
+    // 强制压缩 (溢出恢复/手动) 重置本轮防抖
+    if (force) {
+      this.compactedThisTurn = false;
+    }
+    if (this.compactedThisTurn) return;
     const window = this.opts.contextWindow ?? 200_000;
     if (!force && this.#estimateTokens() < window * COMPACT_THRESHOLD) return;
 
     this.compactedThisTurn = true;
-    this.hasCompacted = true;
     this.emit({ type: "compaction", state: "started" });
 
     const messages = this.#session.getMessages();
     const view = this.#session.getViewState();
     const archivedTo = view.archives.length > 0 ? view.archives[view.archives.length - 1]!.to : 0;
 
-    // 保留边界: 最近 ~30% 窗口的完整回合 (R3-2)
-    let keepFrom = 0;
-    let keptTokens = 0;
-    for (let i = messages.length - 1; i >= 0; i--) {
-      keptTokens += this.#estimateMessages([messages[i]!]);
-      if (keptTokens >= window * COMPACT_KEEP_RATIO) {
-        keepFrom = i;
-        break;
-      }
+    // 保留边界: 最近 ~30% 窗口 (R3-2) + 回合边界对齐 (超长单轮允许切开)
+    const keepFrom = this.#keepBoundary(messages, archivedTo, window);
+    if (keepFrom <= archivedTo) {
+      // 无 可压缩区 (手动压缩时上下文尚充裕) → 直接结束
+      this.emit({ type: "compaction", state: "completed", stage: "evicted", foldedTurns: 0, summary: "上下文尚充裕, 无需压缩" });
+      return;
     }
 
     // 阶段 1: 工具结果驱逐 (零 LLM 调用): 旧工具结果正文 → 占位
@@ -581,30 +598,32 @@ export class AgentLoop {
       }
     }
 
-    // 阶段 2: 结构化归档 (haiku, 按轮次)
+    // 阶段 2: 结构化归档 (haiku, 按轮次; instructions 为 /compact 聚焦要求)
     const oldMessages = messages.slice(archivedTo, keepFrom);
     const foldedTurns = oldMessages.filter((m) => m.role === "user").length;
+    // 文件索引: 被归档消息的文件操作跨压缩累积 (借鉴 pi 的 readFiles/modifiedFiles)
+    const files = mergeFileIndex(view.files, extractFileOps(oldMessages, this.opts.workspace));
     let archiveText: string | null = null;
     try {
-      archiveText = await this.#summarizeRange(oldMessages);
+      archiveText = await this.#summarizeRange(oldMessages, instructions);
     } catch {
       archiveText = null;
     }
 
     if (archiveText) {
       const archives = [...view.archives, { from: archivedTo, to: keepFrom, text: archiveText }];
-      this.#session.setViewState(archives, keepFrom);
+      this.#session.setViewState(archives, keepFrom, files);
 
       // 阶段 3: 归档后仍超阈值 → 合并所有归档为单条压缩摘要
       if (archives.length > 1 && this.#estimateTokens() >= window * COMPACT_THRESHOLD) {
         let merged: string | null = null;
         try {
-          merged = await this.#mergeArchives(archives.map((a) => a.text));
+          merged = await this.#mergeArchives(archives.map((a) => a.text), instructions);
         } catch {
           merged = null;
         }
         if (merged) {
-          this.#session.setViewState([{ from: 0, to: keepFrom, text: merged }], keepFrom);
+          this.#session.setViewState([{ from: 0, to: keepFrom, text: merged }], keepFrom, files);
           this.emit({ type: "compaction", state: "completed", stage: "merged", foldedTurns, summary: "已合并归档为压缩摘要" });
           return;
         }
@@ -618,12 +637,45 @@ export class AgentLoop {
       ...view.archives,
       { from: archivedTo, to: keepFrom, text: "早期对话内容已省略（归档生成失败）。如需要相关信息，请向用户询问。" },
     ];
-    this.#session.setViewState(archives, keepFrom);
+    this.#session.setViewState(archives, keepFrom, files);
     this.emit({ type: "compaction", state: "completed", stage: "truncated", foldedTurns, summary: "早期内容已省略 (兜底截断)" });
   }
 
-  /** 归档调用: 旧消息按轮次文本化 → haiku 生成结构化条目 (thinking 关闭, 可中断) */
-  async #summarizeRange(oldMessages: import("@ki/shared").SessionMessage[]): Promise<string | null> {
+  /**
+   * 保留边界计算: 从尾部按窗口 KEEP_RATIO 累计 token, 再对齐回合边界。
+   * - 切点已在回合起点 → 直接采用
+   * - 向前找最近的 user 消息 (回合起点, 保留更完整), 但保留区不得超过窗口 KEEP_MAX_RATIO
+   * - 向前超限则向后找 (保留更少)
+   * - 都没有 (超长单轮 split turn) → 保持 token 切点, 允许切开一轮
+   */
+  #keepBoundary(messages: SessionMessage[], archivedTo: number, window: number): number {
+    let keepFrom = 0;
+    let keptTokens = 0;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      keptTokens += this.#estimateMessages([messages[i]!]);
+      if (keptTokens >= window * COMPACT_KEEP_RATIO) {
+        keepFrom = i;
+        break;
+      }
+    }
+    if (keepFrom <= archivedTo || messages[keepFrom]?.role === "user") return keepFrom;
+
+    // 向前对齐回合起点 (检查保留区是否超上限)
+    for (let i = keepFrom - 1; i >= archivedTo; i--) {
+      if (messages[i]!.role === "user") {
+        if (this.#estimateMessages(messages.slice(i)) <= window * KEEP_MAX_RATIO) return i;
+        break;
+      }
+    }
+    // 向后找 (保留更少)
+    for (let i = keepFrom + 1; i < messages.length; i++) {
+      if (messages[i]!.role === "user") return i;
+    }
+    return keepFrom; // split turn
+  }
+
+  /** 归档调用: 旧消息按轮次文本化 → haiku 生成结构化条目 (thinking 关闭, 可中断; instructions = /compact 聚焦要求) */
+  async #summarizeRange(oldMessages: SessionMessage[], instructions?: string): Promise<string | null> {
     if (oldMessages.length === 0) return null;
     // 文本化: 工具调用折叠为描述, 限制长度
     let toolCalls = 0;
@@ -645,15 +697,17 @@ export class AgentLoop {
     const system =
       "你是对话归档器。把一段早期对话按轮次归档为结构化条目，格式（每轮一段）：\n" +
       "轮次 N: 意图=<用户要做什么>; 动作=<关键操作, 工具调用折叠为计数>; 结论=<结果或未完成事项>; 文件=<涉及路径>\n" +
-      "只输出归档正文，控制在 300 字以内，用对话相同的语言。";
+      "只输出归档正文，控制在 300 字以内，用对话相同的语言。" +
+      (instructions ? `\n用户对压缩的附加要求（优先满足）: ${instructions}` : "");
     return await this.#llmText(system, body);
   }
 
   /** 合并调用: 多段归档 → 单条压缩摘要 (pi 结构化格式) */
-  async #mergeArchives(texts: string[]): Promise<string | null> {
+  async #mergeArchives(texts: string[], instructions?: string): Promise<string | null> {
     const system =
       "你是对话摘要器。把多段归档条目合并为一段紧凑摘要，保留：用户目标、关键决策、已完成/未完成事项、涉及文件。" +
-      "控制在 300 字以内，只输出摘要正文。";
+      "控制在 300 字以内，只输出摘要正文。" +
+      (instructions ? `\n用户对压缩的附加要求（优先满足）: ${instructions}` : "");
     return await this.#llmText(system, texts.join("\n\n"));
   }
 
@@ -690,6 +744,6 @@ export class AgentLoop {
         if (tc.result) tokens += estimateTokens(tc.result.content);
       }
     }
-    return tokens + this.usage.inputTokens + this.usage.outputTokens;
+    return tokens;
   }
 }

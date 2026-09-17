@@ -506,3 +506,193 @@ test("loop: 工具输出以 <tool_output> XML 标注来源 (提示加固)", asyn
     cleanupTempDir(h.dir);
   }
 });
+
+test("压缩增强: 跨轮渐进压缩 — 每轮都可继续压缩 (回归: 一次性标志 bug)", async () => {
+  const provider = new RecordingProvider([
+    [{ type: "text", delta: "轮次 1: 意图=历史; 结论=完成" }], // 轮1 归档
+    [{ type: "text", delta: "回应1" }],
+    [{ type: "text", delta: "轮次 2: 意图=继续; 结论=完成" }], // 轮2 归档
+    [{ type: "text", delta: "回应2" }],
+  ]);
+  const h = makeLoop(provider, { contextWindow: 1500 });
+  try {
+    const s = h.session;
+    s.appendUser("用户1");
+    s.appendAssistant("a1", "x".repeat(3000), []);
+    s.appendAssistant("a2", "y".repeat(3000), []);
+    await h.loop.runTurn("第一轮");
+    s.appendAssistant("a3", "z".repeat(5000), []);
+    await h.loop.runTurn("第二轮");
+
+    const completed = h.events.ofType("compaction").filter((c) => c.state === "completed");
+    assert.ok(completed.length >= 2, `跨轮应可继续压缩 (实际 ${completed.length} 次)`);
+    // 归档条目累积为多条
+    assert.ok(h.session.getViewState().archives.length >= 2, "归档条目应累积");
+    assert.equal(h.events.ofType("error").length, 0);
+  } finally {
+    cleanupTempDir(h.dir);
+  }
+});
+
+// ============ v3 压缩增强: 文件索引 / 回合对齐 / 指令 / 溢出恢复 ============
+
+/** 记录全部请求的 Provider (区分归档调用与主调用) */
+class RecordingProvider extends FakeProvider {
+  readonly requests: StreamRequest[] = [];
+  override async *stream(req: StreamRequest): AsyncIterable<ProviderEvent> {
+    this.requests.push(req);
+    yield* super.stream(req);
+  }
+}
+
+test("压缩增强: 文件索引跨压缩累积 (归档→视图→重放)", async () => {
+  const provider = new RecordingProvider([
+    [{ type: "text", delta: "轮次 1: 意图=改代码; 动作=write 1次; 结论=完成; 文件=b.ts" }], // 归档调用
+    [{ type: "text", delta: "好的" }], // 主调用
+  ]);
+  const h = makeLoop(provider, { contextWindow: 3000 });
+  try {
+    const s = h.session;
+    s.appendUser("看看 a.ts 并把结果写进 b.ts");
+    s.appendAssistant("a1", "", [
+      { id: "c1", tool: "read", params: { path: "src/a.ts" }, summary: "读 a.ts" },
+      { id: "c2", tool: "write", params: { path: "b.ts" }, summary: "写 b.ts" },
+    ]);
+    s.appendToolResult("c1", "内容一");
+    s.appendToolResult("c2", "已写入");
+    s.appendAssistant("a2", "z".repeat(8000), []); // 超长文本强制归档
+
+    await h.loop.runTurn("继续");
+    const files = s.getViewState().files;
+    assert.deepEqual(files.modified, ["b.ts"], "write 应计入 modified");
+    assert.deepEqual(files.read, ["src/a.ts"], "read 应计入 read");
+    // 视图包含文件索引条
+    const ctx = s.getContextMessages();
+    const idx = ctx.find((m) => m.id === "__files__");
+    assert.ok(idx, "视图应有文件索引条");
+    assert.ok(idx!.text.includes("已修改: b.ts") && idx!.text.includes("已读取: src/a.ts"));
+    // 持久化: 重放后文件索引保留
+    const { Session } = await import("../session/session.js");
+    const reopened = Session.open(s.sessionFile);
+    assert.deepEqual(reopened.getViewState().files.modified, ["b.ts"]);
+  } finally {
+    cleanupTempDir(h.dir);
+  }
+});
+
+test("压缩增强: 回合边界对齐 — 切点落在回合内时前移到 user 起点", async () => {
+  const h = makeLoop(new FakeProvider([[{ type: "text", delta: "好的" }]]), { contextWindow: 2000 });
+  try {
+    const s = h.session;
+    // 窗口 2000: 阈值 1700 (主调用) / KEEP 600 / KEEP_MAX 1000
+    // 切点落在 a1 上 → 向前 super 出限 → 向后对齐到「轮2」起点
+    s.appendUser("第一轮");
+    s.appendAssistant("a1", "x".repeat(5000), []); // ≈1429 tok
+    s.appendUser("第二轮");
+    s.appendAssistant("a2", "y".repeat(2000), []); // ≈571 tok
+    s.appendUser("第三轮");
+    s.appendAssistant("a3", "短答复", []);
+
+    await h.loop.runTurn("第四轮");
+    const view = h.session.getViewState();
+    const msgs = s.getMessages();
+    assert.ok(view.evictBefore > 0, "应触发压缩");
+    assert.equal(msgs[view.evictBefore]!.role, "user", "保留区应从回合起点 (user) 开始");
+  } finally {
+    cleanupTempDir(h.dir);
+  }
+});
+
+test("压缩增强: 超长单轮 (split turn) — 无可对齐边界时允许切开", async () => {
+  const provider = new RecordingProvider([
+    [{ type: "text", delta: "轮次 1: 意图=探索; 动作=read 3次; 结论=完成" }], // 归档调用
+  ]);
+  const h = makeLoop(provider, { contextWindow: 2000 });
+  try {
+    const s = h.session;
+    // 单个超长轮次: 一个 user 后跟多个大 assistant (轮内工具循环形态), 之后无新 user
+    s.appendUser("这是个巨大的探索任务");
+    for (let i = 0; i < 3; i++) {
+      s.appendAssistant(`a${i}`, `第${i}步内容`.repeat(280), []); // 每条 ≈571 tok
+    }
+
+    await h.loop.forceCompact();
+    const view = h.session.getViewState();
+    const msgs = s.getMessages();
+    assert.ok(view.evictBefore > 0, "应触发压缩");
+    // split turn: 无可对齐边界, 切点允许落在轮内 (非 user)
+    assert.notEqual(msgs[view.evictBefore]!.role, "user", "超长单轮应允许切开");
+    assert.equal(h.events.ofType("error").length, 0);
+    assert.equal(h.events.ofType("compaction").at(-1)?.state, "completed");
+  } finally {
+    cleanupTempDir(h.dir);
+  }
+});
+
+test("压缩增强: /compact 指令透传到归档提示词", async () => {
+  const provider = new RecordingProvider([
+    [{ type: "text", delta: "轮次 1: 意图=数据库改造; 动作=edit 1次; 结论=完成" }],
+  ]);
+  const h = makeLoop(provider, { contextWindow: 2000 });
+  try {
+    const s = h.session;
+    s.appendUser("第一轮");
+    s.appendAssistant("a1", "z".repeat(5000), []);
+    s.appendUser("第二轮");
+    s.appendAssistant("a2", "w".repeat(2000), []);
+    s.appendUser("第三轮");
+    s.appendAssistant("a3", "短", []);
+
+    await h.loop.forceCompact("重点保留数据库相关的决策");
+    const archiveReq = provider.requests.find((r) => r.tools.length === 0);
+    assert.ok(archiveReq, "应发生归档调用");
+    assert.ok(archiveReq!.system.includes("重点保留数据库相关的决策"), "指令应进入归档提示词");
+    assert.equal(h.events.ofType("compaction").at(-1)?.state, "completed");
+  } finally {
+    cleanupTempDir(h.dir);
+  }
+});
+
+test("压缩增强: 溢出恢复 — 上下文超限 → 强制压缩 → 重试成功 (仅一次)", async () => {
+  const provider = new RecordingProvider([
+    [{ type: "error", message: "prompt is too long: 210000 tokens > 200000 maximum" }], // 主调用溢出
+    [{ type: "text", delta: "轮次 1: 意图=历史; 动作=read 2次; 结论=完成" }], // 强制压缩的归档调用
+    [{ type: "text", delta: "好的, 已恢复" }], // 重试成功
+  ]);
+  const h = makeLoop(provider, { contextWindow: 4000 });
+  try {
+    const s = h.session;
+    s.appendUser("第一轮");
+    s.appendAssistant("a1", "z".repeat(6000), []);
+
+    await h.loop.runTurn("继续");
+    assert.equal(h.events.ofType("error").length, 0, "不应报错 (已自愈)");
+    assert.equal(h.events.ofType("agent_done").length, 1, "重试后正常完成");
+    const comp = h.events.ofType("compaction");
+    assert.ok(comp.some((c) => c.state === "completed"), "应触发强制压缩");
+    assert.equal(provider.requests.filter((r) => r.tools.length > 0).length, 2, "主调用应重试一次");
+  } finally {
+    cleanupTempDir(h.dir);
+  }
+});
+
+test("压缩增强: 估算不含累计用量 — 保留边界不被 usage 虚高挤成单条", async () => {
+  const h = makeLoop(new FakeProvider([[{ type: "text", delta: "好的" }]]), { contextWindow: 2500 });
+  try {
+    const s = h.session;
+    // 预置大量累计用量 (旧 bug 下每条消息估算都叠加 usage → 只保留 1 条)
+    s.appendUsage({ inputTokens: 500_000, outputTokens: 100_000 });
+    for (let i = 1; i <= 4; i++) {
+      s.appendUser(`第${i}轮`);
+      s.appendAssistant(`a${i}`, `内容${i}`.repeat(500), []); // ≈571 tok
+    }
+
+    await h.loop.runTurn("继续");
+    const view = h.session.getViewState();
+    const kept = s.getMessages().length - view.evictBefore;
+    assert.ok(view.evictBefore > 0, "应触发压缩");
+    assert.ok(kept >= 3, `保留区应包含多条消息 (实际 ${kept})`);
+  } finally {
+    cleanupTempDir(h.dir);
+  }
+});

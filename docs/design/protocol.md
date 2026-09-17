@@ -121,7 +121,7 @@ type Request =
   | { id: string; type: "set_thinking"; level: ThinkingLevel } // 思考级别 (下次生成生效)
   | { id: string; type: "list_skills" }                         // 技能清单 (渐进式披露 L1 展示面)
   | { id: string; type: "invoke_skill"; name: string; task: string } // 手动调用技能 (/skill:xxx)
-  | { id: string; type: "compact" }                             // 手动压缩 (/compact)
+  | { id: string; type: "compact"; instructions?: string }   // 手动压缩 (/compact [聚焦要求])
   | { id: string; type: "list_mcp" }                           // MCP 服务器状态
   | { id: string; type: "set_mcp_servers"; servers: McpServerConfig[] } // 热更新 (连接/断开 diff, 不重启)
   | { id: string; type: "mcp_reconnect"; serverId?: string }   // 重连 (缺省 = 全部)
