@@ -39,6 +39,12 @@ export function summarizeToolCall(tool: ToolName, params: unknown): string {
       return `联网搜索: ${String(p.query ?? "").slice(0, 80)}`;
     case "subagent":
       return `派发子任务: ${String(p.task ?? "").replace(/\s+/g, " ").slice(0, 80)}`;
+    case "run_code": {
+      const code = String(p.code ?? "");
+      const lines = code.split("\n");
+      const first = lines.find((l) => l.trim())?.trim() ?? "";
+      return `运行代码（${lines.length} 行）: ${first.slice(0, 80)}`;
+    }
     default:
       // MCP 工具: mcp__server__tool
       if (String(tool).startsWith("mcp__")) {

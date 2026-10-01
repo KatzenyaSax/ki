@@ -141,3 +141,13 @@
 - 子事件经 `subagent_event` 包一层转发; 结论作为主对话工具结果写入。
 - 防爆: 轮次上限 30 + 超时 10min + `interrupt()` 传播。
 - 完整设计: docs/design/subagent.md。
+
+## V3-0005: codemode 代码模式 (内测, IMPLEMENTED)
+
+- **形态 A**: `run_code(code)` 普通元工具 — 模型自选; 不替换工具调用协议; 主收益 = 消灭多轮往返 (读多文件+过滤: 6 次 LLM 往返 → 2 次)。
+- **工具执行管线提取**: `agent/tool-exec.ts` 承载 权限评定 → 权限门 → 执行 → 事件/会话回填; 主循环与代码内调用共用 (权限不绕过的结构保证); `ToolContext` 增加 turnId/messageId。
+- **权限两层**: run_code 自身非只读 (确认弹窗展示完整代码预览, 软沙箱可直访 fs); 代码内 `tools.*` 照常过各自权限门, 确认 `origin="codemode"`。
+- **沙箱诚实边界**: 子进程 (tsx 直跑 TS) + cwd=workspace + 60s 超时 + 输出上限 + 中断传播 (杀进程树 + 中止内层工具 + 拒绝挂起确认); 不做强隔离。
+- **事件**: `code_exec_event` 转发 (结构仿 subagent_event); 前端确认/放行上浮, 其余融入 run_code 折叠卡片; 子事件不落盘。
+- **开关**: 设置页 (默认关) → `settings.codemode` → 内核 `--codemode` → 工具集动态增删; hello capabilities 上报 `codemode`。
+- 完整设计: docs/design/codemode.md。

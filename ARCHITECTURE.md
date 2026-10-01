@@ -45,11 +45,12 @@
 |---|---|---|
 | **agent/loop** | 消息组装 → 调 LLM → 执行工具 → 循环，直到无工具调用 | `prompt(userMsg) → AsyncIterable<AgentEvent>` |
 | **agent/events** | `agent_start` / `message_delta` / `tool_call` / `tool_result` / `done` / `error` / `confirm_request` / `interrupt` | 前端唯一数据来源 |
-| **tools/** | 每个工具 = `{name, schema, execute()}` | 只读：read/grep/find/ls/web_fetch/web_search；写：write/edit/bash/subagent |
+| **tools/** | 每个工具 = `{name, schema, execute()}` | 只读：read/grep/find/ls/web_fetch/web_search；写：write/edit/bash/subagent/run_code（内测） |
 | **mcp/** | MCP 客户端（自研最小实现，无官方 SDK）：JSON-RPC 基座 + 三种传输；管理器做配置 diff/热更新与工具包装 `mcp__server__tool` | 远程/本地服务器 → AgentLoop 动态工具集 |
 | **perm/** | 分层权限门三态：read 自动 / write 确认（会话放行可穿透）/ sensitive 强制确认（v3-0003） | 挂在 tool 执行链上 |
 | **security/** | 敏感判定（秘密路径 ∨ 工作区外 ∨ 污染）+ 工作区边界 + 污染追踪（v3-0003） | `assessToolCall` → 权限门三态 |
 | **subagent/** | 子代理运行器：独立内存上下文、工具全套禁嵌套、权限/确认继承、防爆（v3-0004） | `subagent` 工具 → 结论回主对话 |
+| **codemode/** | 代码模式（v3-0005 内测）：子进程执行 TS，代码内 `tools.*` 回宿主过权限门；`run_code` 元工具 | `run_code(code)` → 中间结果留在代码内，仅输出/return 回对话 |
 | **provider/** | LLM 适配器，统一流式 + tool calling 协议 | `stream({system, messages, tools})` |
 | **session/** | 消息历史 JSONL 持久化，resume；渐进式压缩（驱逐/归档/合并，v2 含） | 线性数组，树/分支是 v2 |
 | **context/** | AGENTS.md/CLAUDE.md 从工作目录向上查找并拼进 system prompt | — |
@@ -87,3 +88,4 @@
 
 - ✅ **安全模型 (0003)**: 权限门三态 (read/write/sensitive)；敏感判定 = 秘密路径 ∨ 工作区外 ∨ 上下文已污染；出界确认 = 穿透会话级放行；出界 read 静默 + 污染登记 (JSONL 持久化)；秘密路径读写确认；工作空间信任 (首开询问/不信任只展示不注入)；系统提示加固 (tool_output XML + 不可信声明)。细节: docs/design/security.md。
 - ✅ **子代理 (0004)**: 模型自主派发 `subagent(task)`；独立上下文 (内存会话不落盘)；工具全套禁嵌套；权限继承会话级放行 (autoApprove 穿透，敏感确认仍生效)；折叠卡片 UI + `subagent_event` 转发；防爆 (轮次上限/超时/中断传播)。细节: docs/design/subagent.md。
+- ✅ **codemode (0005, 内测默认关)**: 形态 A `run_code(code)` 元工具 — 模型自选，代码在子进程执行 (tsx 直跑 TS, cwd=workspace, 60s 超时 + 输出上限 + 中断传播)；代码内 `tools.*` 经工具桥回宿主照常过权限门 (确认/卡片标注 `origin="codemode"`)；权限两层 (run_code 自身确认展示完整代码预览)；`code_exec_event` 子事件转发 (结构仿 subagent_event)；设置页开关 → 内核 `--codemode` 动态增删工具。细节: docs/design/codemode.md。

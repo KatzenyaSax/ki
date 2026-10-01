@@ -29,6 +29,8 @@ export interface KiSettings {
   tavilyApiKey?: string;
   /** MCP 服务器列表 (v2-② Part2: 内核启动时连接, 保存后热更新) */
   mcpServers?: McpServerConfig[];
+  /** codemode 内测 (0005): 启用后工具集加入 run_code (默认关; 切换重启内核) */
+  codemode?: boolean;
   /** 工作空间信任声明 (v3-0003): 目录路径 → 是否信任项目配置 (AGENTS.md/.ki/skills) */
   workspaceTrust?: Record<string, boolean>;
   workspace?: string | null;

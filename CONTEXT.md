@@ -46,6 +46,8 @@
 | **子代理** (subagent) | 由模型自主派发的独立上下文子任务执行者；工具全套（禁嵌套），权限继承会话级放行（敏感确认仍生效），只把结论文本返回主对话，子会话不落盘；事件经 `subagent_event` 转发，防爆=轮次上限+超时+中断传播。 |
 | **codemode** | 内测功能：模型编写 TypeScript 在子进程执行，代码内经 `tools.*` 调用工具，中间结果不进上下文；随设置开关启停，主收益=消灭多轮往返。 |
 | **工具桥** (tool bridge) | codemode 子进程内的工具调用回宿主执行的通路；调用照常过权限门，不引入绕过。 |
+| **run_code** | codemode 的元工具（形态 A）：普通工具，模型自选；非只读 → 执行自身是一个确认点（弹窗展示完整代码预览）。 |
+| **代码执行子事件** (code_exec_event) | run_code 代码内工具调用的事件转发（结构仿 subagent_event）；确认携带 `origin="codemode"`，前端在卡片/弹窗标注来源。 |
 | **MCP 服务器** (MCP server) | 通过 Model Context Protocol 提供外部工具的服务：本地进程（stdio）或远程 HTTP/SSE；配置持久化在设置中，保存后热更新不重启内核。 |
 | **MCP 工具** (MCP tool) | MCP 服务器暴露的工具，映射为内核工具 `mcp__<服务器>__<工具名>`；默认需确认，`readOnlyHint` 或服务器「免确认」开关则自动执行。 |
 | **命令** (command) | 用户以 `/name args` 触发的快捷入口；UI 命令本地执行，内核命令走 RPC，skill:xxx 为动态技能命令。 |

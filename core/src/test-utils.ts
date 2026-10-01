@@ -44,7 +44,8 @@ export function makeSession(dir: string): Session {
 }
 
 export function cleanupTempDir(dir: string): void {
-  fs.rmSync(dir, { recursive: true, force: true });
+  // Windows: 被杀子进程可能还短暂持有 cwd/文件句柄 → EBUSY, 重试式删除
+  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 }
 
 export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));

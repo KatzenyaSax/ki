@@ -50,6 +50,8 @@ export interface RpcServerDeps {
   mcp?: McpManager;
   /** 工作空间信任 (v3-0003; 缺省视为信任) */
   workspaceTrusted?: boolean;
+  /** codemode 内测 (0005): hello capabilities 上报, 供前端/调试判断 */
+  codemode?: boolean;
 }
 
 /** 技能调用 prompt (/skill:xxx 语义 A: 展开指令, 模型自己 read SKILL.md 全文) */
@@ -69,7 +71,7 @@ export class RpcServer {
       version: PROTOCOL_VERSION,
       cwd: this.deps.workspace,
       sessionFile: this.deps.getSession()?.sessionFile ?? "",
-      capabilities: ["confirm", "compaction", "auto_approve", "thinking", "workspace_trust", "subagent"],
+      capabilities: ["confirm", "compaction", "auto_approve", "thinking", "workspace_trust", "subagent", ...(this.deps.codemode ? ["codemode"] : [])],
       contextWindow: this.deps.contextWindow,
       trusted: this.deps.workspaceTrusted ?? true,
     });

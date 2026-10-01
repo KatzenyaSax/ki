@@ -18,6 +18,8 @@ export type ToolName =
   | "ls"
   | "web_fetch"
   | "web_search"
+  | "subagent"
+  | "run_code"
   | (string & {}); // MCP 工具名为动态字符串 (mcp__server__tool)
 
 export interface Usage {
@@ -106,6 +108,7 @@ export type AgentEvent =
 
   // 确认弹窗 (复用 toolCallId 与卡片关联, 弹窗是卡片的投影)
   // v3-0003: 敏感确认携带原因与污染来源 (sensitive=true 时前端不提供"本次会话全部允许")
+  // codemode (0005): origin="codemode" 表示该确认来自 run_code 代码内的工具调用 (弹窗标注来源)
   | {
       type: "confirm_request";
       confirmId: string;
@@ -116,11 +119,16 @@ export type AgentEvent =
       sensitive?: boolean;
       reasons?: SensitiveReason[];
       contextSources?: ContextSource[];
+      origin?: "codemode";
     }
 
   // 子代理事件转发 (v3-0004): 子循环的 AgentEvent 原样包一层, 前端据此渲染折叠卡片;
   // 子代理的 confirm_request 也在此流中, 弹窗交互与主循环一致
   | { type: "subagent_event"; toolCallId: string; event: AgentEvent }
+
+  // codemode 代码执行子事件转发 (内测, 0005): run_code 代码内工具调用的 AgentEvent 原样包一层;
+  // 内层写操作的 confirm_request (origin="codemode") 也在此流中 → 前端折叠卡片 + 弹窗来源标注
+  | { type: "code_exec_event"; toolCallId: string; event: AgentEvent }
 
   // 会话级放行状态变化 (R4-2: 前端常驻状态条)
   | { type: "auto_approve"; on: boolean }

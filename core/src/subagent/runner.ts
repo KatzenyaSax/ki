@@ -39,6 +39,8 @@ export interface SubagentRunnerOptions {
   thinkingLevel?: ThinkingLevel;
   summarizerModel?: string;
   untrustedWorkspace?: boolean;
+  /** codemode (0005): 子循环同步开启代码模式引导 (工具集由父循环透传) */
+  codemodeEnabled?: boolean;
   limits?: SubagentLimits;
   /** 父循环事件出口: 子事件包一层 `subagent_event` (与父卡片 toolCallId 关联) */
   emit: (event: AgentEvent) => void;
@@ -95,6 +97,7 @@ export class SubagentRunner {
       thinkingLevel: this.opts.thinkingLevel,
       summarizerModel: this.opts.summarizerModel,
       untrustedWorkspace: this.opts.untrustedWorkspace,
+      codemodeEnabled: this.opts.codemodeEnabled,
       maxTurns,
     });
 

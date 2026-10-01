@@ -30,6 +30,8 @@ export interface ToolCardState {
   result?: { content: string; truncated?: boolean };
   /** 子代理进度 (v3-0004: tool === "subagent" 时, 由 subagent_event 驱动) */
   sub?: SubagentCardState;
+  /** codemode 代码内工具调用 (0005: tool === "run_code" 时, 由 code_exec_event 驱动) */
+  code?: CodeExecCardState;
 }
 
 /** 子代理折叠卡片内容 (ADR-0004): 任务 → 结论, 可展开工具序列 */
@@ -38,6 +40,11 @@ export interface SubagentCardState {
   text: string;
   tools: { id: string; tool: ToolName; summary: string; status: ToolStatus; error?: string }[];
   phase: "running" | "done" | "error";
+}
+
+/** codemode 折叠卡片内容 (0005): 代码内工具调用序列; 日志与 return 值在父卡片 result */
+export interface CodeExecCardState {
+  tools: { id: string; tool: ToolName; summary: string; status: ToolStatus; error?: string }[];
 }
 
 export interface Notice {
@@ -212,6 +219,32 @@ function applySubagentEvent(state: UiState, parentId: string, event: AgentEvent)
   return next;
 }
 
+/** codemode 子事件融入 run_code 卡片 (0005: 代码内工具序列); confirm/auto_approve 上浮到主界面 */
+function applyCodeExecEvent(state: UiState, parentId: string, event: AgentEvent): UiState {
+  const card = state.cards[parentId];
+  let next = state;
+  if (card) {
+    const code = card.code ?? { tools: [] };
+    let tools = code.tools;
+    switch (event.type) {
+      case "tool_call":
+        tools = [...tools, { id: event.toolCallId, tool: event.tool, summary: event.summary, status: "queued" }];
+        break;
+      case "tool_status":
+        tools = tools.map((t) =>
+          t.id === event.toolCallId ? { ...t, status: event.status, error: event.error ?? t.error } : t,
+        );
+        break;
+      default:
+        break;
+    }
+    next = { ...state, cards: { ...state.cards, [parentId]: { ...card, code: { ...code, tools } } } };
+  }
+  if (event.type === "confirm_request") next = { ...next, pendingConfirm: event };
+  if (event.type === "auto_approve") next = { ...next, autoApprove: event.on };
+  return next;
+}
+
 export function reducer(state: UiState, action: Action): UiState {
   switch (action.type) {
     case "hello":
@@ -305,6 +338,9 @@ export function reducer(state: UiState, action: Action): UiState {
 
         case "subagent_event":
           return applySubagentEvent(state, e.toolCallId, e.event);
+
+        case "code_exec_event":
+          return applyCodeExecEvent(state, e.toolCallId, e.event);
 
         case "auto_approve":
           return { ...state, autoApprove: e.on };
@@ -510,6 +546,8 @@ export interface KiApp {
   saveProviders: (providers: ProviderConfig[], activeProviderId?: string) => void;
   /** 保存 MCP 服务器列表 (v2-② Part2; 主进程热更新内核, 不重启) */
   saveMcpServers: (servers: McpServerConfig[]) => void;
+  /** codemode 内测开关 (0005; 主进程重启内核, 工具集动态增删 run_code) */
+  setCodemode: (on: boolean) => void;
   /** 设置当前工作空间信任 (v3-0003; 主进程重启内核使注入生效) */
   setWorkspaceTrust: (trusted: boolean) => void;
   /** 重连 MCP 服务器 (缺省 = 全部) */
@@ -719,6 +757,13 @@ export function useKiApp(): KiApp {
   /** MCP 重连 (缺省全部) */
   const reconnectMcp = useCallback((id?: string) => request("mcp_reconnect", id ? { serverId: id } : {}), [request]);
 
+  /** codemode 内测开关 (0005): 保存设置 → 主进程重启内核 → 刷新设置 */
+  const setCodemode = useCallback((on: boolean) => {
+    void window.ki.setSettings({ codemode: on }).then(() => {
+      void window.ki.getSettings().then((s) => dispatch({ type: "settings-loaded", settings: s }));
+    });
+  }, []);
+
   /** 设置当前工作空间信任 (v3-0003): 主进程保存并重启内核, hello 带回新状态 */
   const setWorkspaceTrust = useCallback((trusted: boolean) => {
     const ws = stateRef.current.workspace;
@@ -785,5 +830,5 @@ export function useKiApp(): KiApp {
     [switchWorkspace, request, refreshWorkspaces, refreshSettings],
   );
 
-  return { state, send, request, confirm, sendPrompt, interrupt, refreshSessions, newSession, resumeSession, deleteSession, setAutoApprove, dismissNotice, toggleSettings, refreshSettings, setThinking, invokeSkill, compact, openPanel, notify, setActiveProvider, saveProviders, saveMcpServers, reconnectMcp, setWorkspaceTrust, refreshWorkspaces, switchWorkspace, createWorkspace, newSessionIn, deleteWorkspace };
+  return { state, send, request, confirm, sendPrompt, interrupt, refreshSessions, newSession, resumeSession, deleteSession, setAutoApprove, dismissNotice, toggleSettings, refreshSettings, setThinking, invokeSkill, compact, openPanel, notify, setActiveProvider, saveProviders, saveMcpServers, reconnectMcp, setCodemode, setWorkspaceTrust, refreshWorkspaces, switchWorkspace, createWorkspace, newSessionIn, deleteWorkspace };
 }

@@ -35,6 +35,8 @@ export interface KernelStartOptions {
   mcpConfigPath?: string;
   /** 工作空间信任 (v3-0003): 内核据此决定项目配置/技能是否注入 */
   workspaceTrusted?: boolean;
+  /** codemode 内测 (0005): 启用时内核加 --codemode (工具集加入 run_code) */
+  codemode?: boolean;
 }
 
 export class KernelHost {
@@ -82,6 +84,7 @@ export class KernelHost {
       ...(opts.thinkingLevel ? ["--thinking", opts.thinkingLevel] : []),
       ...(opts.tavilyApiKey ? ["--tavily-key", opts.tavilyApiKey] : []),
       ...(opts.mcpConfigPath ? ["--mcp-config", opts.mcpConfigPath] : []),
+      ...(opts.codemode ? ["--codemode"] : []),
       "--trusted",
       opts.workspaceTrusted === false ? "false" : "true",
     ];

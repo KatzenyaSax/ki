@@ -1505,3 +1505,11 @@ body {
   overflow-y: auto;
 }
 
+
+/* codemode (0005): run_code 确认弹窗内的代码预览 */
+.dialog-code {
+  margin-top: 8px;
+  max-height: 320px;
+  white-space: pre;
+  font-family: "Cascadia Code", Consolas, monospace;
+}

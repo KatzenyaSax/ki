@@ -26,6 +26,7 @@ const STATUS_ICON: Record<ToolCardState["status"], string> = {
 function ToolCard({ card }: { card: ToolCardState }) {
   const [open, setOpen] = useState(false);
   const isSubagent = card.tool === "subagent";
+  const isRunCode = card.tool === "run_code";
   return (
     <div className={`tool-card ${card.status}`}>
       <div className="tool-card-head" onClick={() => setOpen(!open)}>
@@ -59,8 +60,32 @@ function ToolCard({ card }: { card: ToolCardState }) {
               )}
             </>
           )}
-          <div className="tool-card-label">参数</div>
-          <pre className="tool-card-pre">{JSON.stringify(card.params, null, 2)}</pre>
+          {isRunCode && (
+            <>
+              <div className="tool-card-label">代码（子进程执行，中间结果不进入对话）</div>
+              <CodeBlock code={String((card.params as { code?: unknown })?.code ?? "")} lang="typescript" />
+              {card.code && card.code.tools.length > 0 && (
+                <>
+                  <div className="tool-card-label">代码内工具调用（来自 codemode）</div>
+                  <div className="subagent-timeline">
+                    {card.code.tools.map((t) => (
+                      <div className="subagent-tool-row" key={t.id}>
+                        <span className="tool-status-icon">{STATUS_ICON[t.status]}</span>
+                        <span className="subagent-tool-summary">{t.summary}</span>
+                        <span className="info-badge">codemode</span>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </>
+          )}
+          {!isRunCode && (
+            <>
+              <div className="tool-card-label">参数</div>
+              <pre className="tool-card-pre">{JSON.stringify(card.params, null, 2)}</pre>
+            </>
+          )}
           {card.result && (
             <>
               <div className="tool-card-label">
@@ -162,12 +187,27 @@ function ConfirmDialog({ app }: { app: KiApp }) {
   const pending = state.pendingConfirm;
   if (!pending) return null;
   const reasons = pending.sensitive ? (pending.reasons ?? ["secret"]) : [];
+  const fromCodemode = pending.origin === "codemode";
+  const code = pending.tool === "run_code" ? String((pending.params as { code?: unknown })?.code ?? "") : null;
   return (
     <div className="dialog-backdrop">
       <div className={`dialog${pending.sensitive ? " sensitive" : ""}`}>
-        <div className="dialog-title">需要你的确认{pending.sensitive ? "（敏感操作）" : ""}</div>
+        <div className="dialog-title">
+          需要你的确认{pending.sensitive ? "（敏感操作）" : ""}{fromCodemode ? "（来自 codemode）" : ""}
+        </div>
         <div className="dialog-body">
           <p className="dialog-summary">AI 想要{pending.summary}</p>
+          {fromCodemode && (
+            <p className="settings-hint">该操作由 run_code 中的代码发起，中间结果不进入对话。</p>
+          )}
+          {code !== null && (
+            <>
+              <div className="dialog-warning">
+                ⚠ 这段代码将在子进程中执行，可以访问文件系统；请确认它只做你允许的事
+              </div>
+              <pre className="tool-card-pre dialog-code">{code}</pre>
+            </>
+          )}
           {pending.sensitive && (
             <div className="dialog-warning">
               {reasons.map((r) => (

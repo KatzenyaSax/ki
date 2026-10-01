@@ -3,6 +3,7 @@
 > 对应架构: ARCHITECTURE.md (RPC 一等公民, ADR-0001)。分帧: JSONL, LF 唯一分隔符 (R5-1)。
 > 后续增补: `auto_approve` 事件 (R4-2 状态条) 与 `set_auto_approve` 请求, 已入 v0.1 类型。
 > v3 增补: `confirm_request` 敏感字段 (0003) 与 `subagent_event` 转发 (0004)。
+> v3-0005 增补: `code_exec_event` 转发 (codemode) 与 `confirm_request.origin` 来源标记。
 > 线格式: 每行一个 JSON 对象, `type` 为判别字段, 扁平结构 (与 pi RPC 同构)。
 
 ## 握手
@@ -18,6 +19,7 @@
 ```
 
 `trusted` (v3-0003): 工作空间信任状态; false 时项目级上下文文件与项目技能未注入 (仅展示), UI 显示未信任横幅。
+`capabilities` (v3-0005): 内核启用的可选能力清单; 含 `"codemode"` 表示以 `--codemode` 启动 (工具集含 run_code)。
 
 ## AgentEvent (内核→前端, 单向推送)
 
@@ -46,13 +48,19 @@ type AgentEvent =
   // 确认弹窗 (R4-1: 无限挂起, 挂起中可 interrupt)
   // R7-1: 复用 toolCallId 与卡片关联, 弹窗是卡片的投影 (单一事实源), 不重复发送工具信息
   // v3-0003: 敏感确认携带原因与污染来源; sensitive=true 时前端不提供"本次会话全部允许"
+  // v3-0005: origin="codemode" 表示该确认来自 run_code 代码内的工具调用 (弹窗标注来源)
   | { type: "confirm_request"; confirmId: string; toolCallId: string;
       tool: ToolName; summary: string; params: unknown;
-      sensitive?: boolean; reasons?: SensitiveReason[]; contextSources?: ContextSource[] }
+      sensitive?: boolean; reasons?: SensitiveReason[]; contextSources?: ContextSource[];
+      origin?: "codemode" }
 
   // 子代理事件转发 (v3-0004): 子循环的 AgentEvent 原样包一层, 与父卡片 toolCallId 关联
   // 子代理的 confirm_request 也在此流中, 前端弹窗与主循环一致 (应答汇入同一确认注册表)
   | { type: "subagent_event"; toolCallId: string; event: AgentEvent }
+
+  // codemode 代码执行子事件转发 (v3-0005): run_code 代码内工具调用的 AgentEvent 原样包一层 (结构同 subagent_event);
+  // 代码内 confirm_request (origin="codemode") 也在此流中; confirm/auto_approve 在前端上浮到主界面
+  | { type: "code_exec_event"; toolCallId: string; event: AgentEvent }
 
   // 轮结束与中断
   | { type: "agent_done"; turnId: string; usage: Usage }

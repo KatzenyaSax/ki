@@ -128,6 +128,8 @@ function startKernel(): void {
     thinkingLevel: s.thinkingLevel,
     tavilyApiKey: s.tavilyApiKey,
     mcpConfigPath: mcpConfigFile(),
+    // codemode 内测 (0005): 默认关; 开启/关闭都重启内核以增删 run_code 工具
+    codemode: s.codemode === true,
     // v3-0003: 内核不认识 settings, 信任状态由主进程显式传入 (缺省不信任)
     workspaceTrusted: s.workspaceTrust?.[workspace] ?? false,
   });
@@ -248,11 +250,17 @@ ipcMain.handle("settings:set", (_e, s: Partial<KiSettings>) => {
     s.model !== undefined ||
     s.baseUrl !== undefined ||
     s.contextWindow !== undefined ||
-    s.tavilyApiKey !== undefined // 注意: mcpServers 不在此列 — 它走 set_mcp_servers 热更新, 不重启内核
+    s.tavilyApiKey !== undefined || // 注意: mcpServers 不在此列 — 它走 set_mcp_servers 热更新, 不重启内核
+    s.codemode !== undefined // codemode 切换需重启内核增减 run_code 工具
   ) {
     // 当前生效配置的内核参数变化 → 重启内核
     const after = activeProvider(merged);
-    if (s.providers !== undefined || s.activeProviderId !== undefined || JSON.stringify(before) !== JSON.stringify(after)) {
+    if (
+      s.providers !== undefined ||
+      s.activeProviderId !== undefined ||
+      s.codemode !== undefined ||
+      JSON.stringify(before) !== JSON.stringify(after)
+    ) {
       startKernel();
     }
   }

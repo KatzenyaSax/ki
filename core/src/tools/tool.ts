@@ -16,6 +16,9 @@ export interface ToolContext {
   signal: AbortSignal;
   /** 当前工具调用 id (子代理事件转发等需要与卡片关联的场景使用) */
   toolCallId: string;
+  /** 所属轮次/助手消息 (codemode 子事件转发用; 顶层工具一般不需要) */
+  turnId?: string;
+  messageId?: string;
 }
 
 export interface Tool {

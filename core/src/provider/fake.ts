@@ -44,6 +44,11 @@ export const FAKE_SCENARIOS = {
     [{ type: "text", delta: "子结论: 目录已查看" }],
     [{ type: "text", delta: "主结论: 子代理已完成" }],
   ],
+  /** codemode 冒烟 (0005): 调用 run_code 计算 → 文本收尾; 需内核 --codemode */
+  codemodeDemo: [
+    [{ type: "tool_use", name: "run_code", input: { code: "const a = 21;\nreturn a * 2;" } }],
+    [{ type: "text", delta: "计算完成。" }],
+  ],
 } satisfies Record<string, FakeStep[][]>;
 
 export class FakeProvider implements Provider {

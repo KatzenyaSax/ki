@@ -288,7 +288,7 @@ function ProviderForm({
 }
 
 export function SettingsPage({ app }: { app: KiApp }) {
-  const { state, toggleSettings, saveProviders, setActiveProvider, saveMcpServers, reconnectMcp } = app;
+  const { state, toggleSettings, saveProviders, setActiveProvider, saveMcpServers, reconnectMcp, setCodemode } = app;
   const providers = state.settings.providers ?? [];
   const active = activeProviderOf(state.settings);
   const [editing, setEditing] = useState<ProviderConfig | null>(null);
@@ -508,6 +508,22 @@ export function SettingsPage({ app }: { app: KiApp }) {
               </button>
             )}
           </div>
+        </section>
+
+        <section className="settings-section">
+          <h2>代码模式（内测）</h2>
+          <p className="settings-hint">
+            开启后，AI 可以把多步工具调用写成一段 TypeScript 一次性执行，中间结果不进入对话（适合“读取多个文件再过滤/汇总”）。
+            代码会在独立子进程中运行，执行前会展示完整代码请你确认；代码内的写操作仍会逐个弹窗确认。
+          </p>
+          <label className="field-check">
+            <input
+              type="checkbox"
+              checked={state.settings.codemode === true}
+              onChange={(e) => setCodemode(e.target.checked)}
+            />
+            <span>启用代码模式（切换会重启 AI 引擎；已保存的会话不受影响）</span>
+          </label>
         </section>
 
         <section className="settings-section">

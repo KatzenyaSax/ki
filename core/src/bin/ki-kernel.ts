@@ -18,6 +18,8 @@ import { scanSkills, formatSkillsForPrompt } from "../skills/skills.js";
 import { McpManager } from "../mcp/manager.js";
 import { SubagentRunner } from "../subagent/runner.js";
 import { createSubagentTool } from "../tools/subagent.js";
+import { CodeModeRunner } from "../codemode/bridge.js";
+import { createRunCodeTool } from "../tools/run_code.js";
 import { RpcServer } from "../rpc/server.js";
 
 interface Args {
@@ -33,6 +35,8 @@ interface Args {
   mcpConfig?: string;
   /** 工作空间信任 (v3-0003; 桌面端首开询问后传参; 直接 CLI 默认可信) */
   trusted: boolean;
+  /** codemode 内测 (0005): 启用时工具集加入 run_code (默认关) */
+  codemode: boolean;
 }
 
   /** 按模型目录解析: 显式设置 > 远程目录 > 内置目录 > 默认 (pi 同款机制) */
@@ -47,7 +51,14 @@ interface Args {
  * @returns 
  */
 function parseArgs(argv: string[]): Args {
-  const args: Args = { mode: "rpc", workspace: process.cwd(), model: "claude-sonnet-4-5", thinking: "medium", trusted: true };
+  const args: Args = {
+    mode: "rpc",
+    workspace: process.cwd(),
+    model: "claude-sonnet-4-5",
+    thinking: "medium",
+    trusted: true,
+    codemode: false,
+  };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     const next = (): string => argv[++i]!;
@@ -84,6 +95,17 @@ function parseArgs(argv: string[]): Args {
       case "--trusted":
         args.trusted = next() !== "false";
         break;
+      case "--codemode": {
+        // 布尔开关: 裸 flag = true; 也接受显式 true/false (设置页接线用)
+        const v = argv[i + 1];
+        if (v === "true" || v === "false") {
+          args.codemode = v === "true";
+          i++;
+        } else {
+          args.codemode = true;
+        }
+        break;
+      }
     }
   }
   return args;
@@ -153,6 +175,7 @@ async function main(): Promise<void> {
     thinkingLevel: args.thinking,
     contextWindow: resolveContextWindowWithCatalog(args.model, args.contextWindow),
     untrustedWorkspace: !args.trusted,
+    codemodeEnabled: args.codemode,
     subagentRunner: { interruptAll: () => subagentHolder.runner?.interruptAll() },
   });
   const subagentRunner = new SubagentRunner({
@@ -167,11 +190,26 @@ async function main(): Promise<void> {
     contextWindow: resolveContextWindowWithCatalog(args.model, args.contextWindow),
     thinkingLevel: args.thinking,
     untrustedWorkspace: !args.trusted,
+    codemodeEnabled: args.codemode,
     emit,
   });
   subagentHolder.runner = subagentRunner;
   const subagentTool = createSubagentTool(subagentRunner);
   const allTools = [...builtinTools, subagentTool];
+
+  // codemode 内测 (0005): run_code 元工具 + 工具桥 (全套工具可调, 代码内调用过权限门)
+  if (args.codemode) {
+    const codeModeRunner = new CodeModeRunner({
+      workspace,
+      getTools: () => [...loop.tools],
+      gate,
+      broker: loop.broker,
+      emit,
+      getSession: () => loop.session,
+      untrustedWorkspace: !args.trusted,
+    });
+    allTools.push(createRunCodeTool(codeModeRunner));
+  }
   loop.setTools(allTools);
 
   // MCP (v2-② Part2): 内置工具 (含 subagent) + 动态 MCP 工具; 状态/工具变化实时推送事件
@@ -193,11 +231,12 @@ async function main(): Promise<void> {
     skills: allSkills, // 未信任时也展示 (含项目技能), 仅不注入系统提示
     workspaceTrusted: args.trusted,
     mcp,
+    codemode: args.codemode,
   });
 
   server.start();
   process.stderr.write(
-    `ki-kernel ready: workspace=${workspace} model=${args.model} thinking=${args.thinking} contextWindow=${contextWindow} trusted=${args.trusted} skills=${allSkills.length} session=${session?.sessionFile ?? "(无, 懒创建)"}\n`,
+    `ki-kernel ready: workspace=${workspace} model=${args.model} thinking=${args.thinking} contextWindow=${contextWindow} trusted=${args.trusted} codemode=${args.codemode} skills=${allSkills.length} session=${session?.sessionFile ?? "(无, 懒创建)"}\n`,
   );
 
   // MCP 配置加载 (非阻塞; 失败不影响内核启动)
