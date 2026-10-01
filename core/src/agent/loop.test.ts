@@ -534,6 +534,31 @@ test("压缩增强: 跨轮渐进压缩 — 每轮都可继续压缩 (回归: 一
   }
 });
 
+test("压缩增强: 手动 /compact 在大窗口下有效 (不再被判「上下文尚充裕」)", async () => {
+  const provider = new RecordingProvider([
+    [{ type: "text", delta: "轮次 1-4: 意图=开发; 结论=完成" }], // 归档调用
+  ]);
+  // 模拟 1M 窗口的真实比例: 窗口 100k, 会话 ~24k tokens 远小于 30% 窗口 (30k)
+  const h = makeLoop(provider, { contextWindow: 100_000 });
+  try {
+    const s = h.session;
+    for (let i = 1; i <= 8; i++) {
+      s.appendUser(`第${i}轮`);
+      s.appendAssistant(`a${i}`, `内容${i}`.repeat(4000), []); // 每轮 ≈3400 token (总 ~27k > 手动保留 20k)
+    }
+
+    await h.loop.forceCompact();
+    const last = h.events.ofType("compaction").at(-1);
+    assert.equal(last?.state, "completed");
+    assert.equal(last?.stage, "archived", `应真正归档 (实际 ${last?.stage}, 摘要: ${last?.summary})`);
+    const view = s.getViewState();
+    assert.ok(view.archives.length >= 1, "应产生归档条目");
+    assert.ok(view.evictBefore > 0 && view.evictBefore < s.getMessages().length, "压缩边界应推进");
+  } finally {
+    cleanupTempDir(h.dir);
+  }
+});
+
 // ============ v3 压缩增强: 文件索引 / 回合对齐 / 指令 / 溢出恢复 ============
 
 /** 记录全部请求的 Provider (区分归档调用与主调用) */

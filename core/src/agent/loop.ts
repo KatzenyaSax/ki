@@ -29,6 +29,10 @@ const MAX_RETRIES = 3; // R2-2: API 失败指数退避重试
 const COMPACT_THRESHOLD = 0.85; // R3-1: 接近上限主动压缩
 const COMPACT_KEEP_RATIO = 0.3; // R3-2: 保留最近 30%
 const KEEP_MAX_RATIO = 0.5; // 回合对齐后保留区上限 (超过则退让到更小边界)
+/** 手动 /compact 的固定保留预算 (参考 pi keepRecentTokens): 不随大窗口膨胀 */
+const MANUAL_KEEP_TOKENS = 20_000;
+/** 保留预算下限 (小会话也能手动压出空间) */
+const KEEP_FLOOR_TOKENS = 1_000;
 
 /** 上下文超限错误识别 (溢出恢复的前提): 不同 provider 文案不同, 保守多匹配 */
 export function isContextOverflowError(err: unknown): boolean {
@@ -570,11 +574,26 @@ export class AgentLoop {
     const view = this.#session.getViewState();
     const archivedTo = view.archives.length > 0 ? view.archives[view.archives.length - 1]!.to : 0;
 
-    // 保留边界: 最近 ~30% 窗口 (R3-2) + 回合边界对齐 (超长单轮允许切开)
-    const keepFrom = this.#keepBoundary(messages, archivedTo, window);
+    // 保留边界预算:
+    // - 自动: 窗口 30%
+    // - 手动: 压掉至少当前的 70% — min(20k, 30%窗口, 30%当前), 但保留下限 1k
+    let keepTokens: number;
+    if (force) {
+      keepTokens = Math.max(KEEP_FLOOR_TOKENS, Math.min(MANUAL_KEEP_TOKENS, window * COMPACT_KEEP_RATIO, this.#estimateTokens() * COMPACT_KEEP_RATIO));
+    } else {
+      keepTokens = window * COMPACT_KEEP_RATIO;
+    }
+    const keepMaxTokens = Math.min(keepTokens * 2, window * KEEP_MAX_RATIO);
+    const keepFrom = this.#keepBoundary(messages, archivedTo, keepTokens, keepMaxTokens);
     if (keepFrom <= archivedTo) {
-      // 无 可压缩区 (手动压缩时上下文尚充裕) → 直接结束
-      this.emit({ type: "compaction", state: "completed", stage: "evicted", foldedTurns: 0, summary: "上下文尚充裕, 无需压缩" });
+      // 无可压缩区 (手动压缩时上下文尚充裕) → 直接结束
+      this.emit({
+        type: "compaction",
+        state: "completed",
+        stage: "evicted",
+        foldedTurns: 0,
+        summary: `上下文约 ${Math.round(this.#estimateTokens() / 1000)}k tokens, 少于保留预算 ${Math.round(keepTokens / 1000)}k — 无需压缩`,
+      });
       return;
     }
 
@@ -586,7 +605,9 @@ export class AgentLoop {
         0,
       );
       this.#session.setViewState(view.archives, keepFrom);
-      if (this.#estimateTokens() < window * COMPACT_THRESHOLD) {
+      // 手动压缩以保留预算为目标 (否则会提前停在自动阀值上); 自动维持 85% 阀值
+      const target = force ? keepTokens : window * COMPACT_THRESHOLD;
+      if (this.#estimateTokens() < target) {
         this.emit({
           type: "compaction",
           state: "completed",
@@ -642,18 +663,18 @@ export class AgentLoop {
   }
 
   /**
-   * 保留边界计算: 从尾部按窗口 KEEP_RATIO 累计 token, 再对齐回合边界。
+   * 保留边界计算: 从尾部按 keepTokens 累计, 再对齐回合边界。
    * - 切点已在回合起点 → 直接采用
-   * - 向前找最近的 user 消息 (回合起点, 保留更完整), 但保留区不得超过窗口 KEEP_MAX_RATIO
+   * - 向前找最近的 user 消息 (回合起点, 保留更完整), 但保留区不得超过 keepMaxTokens
    * - 向前超限则向后找 (保留更少)
    * - 都没有 (超长单轮 split turn) → 保持 token 切点, 允许切开一轮
    */
-  #keepBoundary(messages: SessionMessage[], archivedTo: number, window: number): number {
+  #keepBoundary(messages: SessionMessage[], archivedTo: number, keepTokens: number, keepMaxTokens: number): number {
     let keepFrom = 0;
     let keptTokens = 0;
     for (let i = messages.length - 1; i >= 0; i--) {
       keptTokens += this.#estimateMessages([messages[i]!]);
-      if (keptTokens >= window * COMPACT_KEEP_RATIO) {
+      if (keptTokens >= keepTokens) {
         keepFrom = i;
         break;
       }
@@ -663,7 +684,7 @@ export class AgentLoop {
     // 向前对齐回合起点 (检查保留区是否超上限)
     for (let i = keepFrom - 1; i >= archivedTo; i--) {
       if (messages[i]!.role === "user") {
-        if (this.#estimateMessages(messages.slice(i)) <= window * KEEP_MAX_RATIO) return i;
+        if (this.#estimateMessages(messages.slice(i)) <= keepMaxTokens) return i;
         break;
       }
     }
