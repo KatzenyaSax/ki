@@ -15,7 +15,8 @@
     "dist": "npm run dist:kernel && electron-vite build && electron-builder --win",
     "verify:mcp-ui": "node scripts/verify-mcp-ui.mjs",
     "verify:startup": "node scripts/verify-startup-sessions.mjs",
-    "verify:v3-security": "node scripts/verify-v3-security.mjs"
+    "verify:v3-security": "node scripts/verify-v3-security.mjs",
+    "verify:codemode-ui": "node scripts/verify-codemode-ui.mjs"
   },
   "build": {
     "appId": "dev.ki.desktop",
