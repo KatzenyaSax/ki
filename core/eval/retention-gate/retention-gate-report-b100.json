@@ -1,0 +1,970 @@
+{
+  "date": "2026-10-11T06:29:35.172Z",
+  "session": "C:/Users/a1829/.ki/sessions/f5a52e18/13ece74d-7f80-4665-9810-ff509e92742f.jsonl",
+  "provider": {
+    "model": "deepseek-flash",
+    "baseUrl": "https://api.deepseek.com/anthropic"
+  },
+  "config": {
+    "MIN_RESULT_CHARS": 2000,
+    "NEIGHBORHOOD": 3,
+    "GAP_MERGE": 6,
+    "REUSE_MIN_LEN": 20
+  },
+  "gate": {
+    "compressionPct": 2.3,
+    "coveragePct": 85.6,
+    "coverage40Pct": 84.5,
+    "calls": 4,
+    "tokensIn": 94898,
+    "tokensOut": 8634,
+    "parseAllOk": true
+  },
+  "total": {
+    "bands": 3,
+    "results": 46,
+    "chars": 255889,
+    "renderedChars": 250054,
+    "calls": 4,
+    "usage": {
+      "in": 94898,
+      "out": 8634,
+      "cacheRead": 2048
+    },
+    "ms": 42323,
+    "reuseTotal": 631,
+    "reuseRetained": 540,
+    "reuseTotal40": 329,
+    "reuseRetained40": 278
+  },
+  "bands": [
+    {
+      "band": [
+        0,
+        142
+      ],
+      "results": 30,
+      "chars": 174937,
+      "keptChars": 156789,
+      "renderedChars": 172906,
+      "calls": 2,
+      "usage": {
+        "in": 63302,
+        "out": 5748,
+        "cacheRead": 640
+      },
+      "ms": 27538,
+      "parseOk": true,
+      "invalidRanges": 0,
+      "reuseStats": {
+        "total": 570,
+        "retained": 479,
+        "total40": 295,
+        "retained40": 244
+      },
+      "detail": [
+        {
+          "i": 1,
+          "msgIdx": 6,
+          "tool": "read",
+          "target": "C:/Users/a1829/Desktop/ki/ARCHITECTURE.md",
+          "lines": 72,
+          "chars": 3186,
+          "ranges": [
+            [
+              1,
+              72
+            ]
+          ],
+          "keptLines": 72,
+          "note": "ki架构蓝图：分层、模块职责、决策",
+          "reused": 36,
+          "reusedRetained": 36
+        },
+        {
+          "i": 2,
+          "msgIdx": 10,
+          "tool": "read",
+          "target": "C:/Users/a1829/Desktop/ki/core/src/session/session.ts",
+          "lines": 313,
+          "chars": 9425,
+          "ranges": [
+            [
+              1,
+              313
+            ]
+          ],
+          "keptLines": 313,
+          "note": "session.ts全：JSONL条目/管理/工作空间",
+          "reused": 86,
+          "reusedRetained": 86
+        },
+        {
+          "i": 3,
+          "msgIdx": 14,
+          "tool": "read",
+          "target": "C:/Users/a1829/Desktop/ki/core/src/provider/anthropic.ts",
+          "lines": 160,
+          "chars": 5256,
+          "ranges": [
+            [
+              5,
+              28
+            ],
+            [
+              45,
+              63
+            ]
+          ],
+          "keptLines": 43,
+          "note": "旧版provider：别名预算与请求构造",
+          "reused": 80,
+          "reusedRetained": 20
+        },
+        {
+          "i": 4,
+          "msgIdx": 22,
+          "tool": "grep",
+          "target": "C:/Users/a1829/Desktop/ki",
+          "lines": 81,
+          "chars": 9013,
+          "ranges": [
+            [
+              1,
+              4
+            ],
+            [
+              68,
+              81
+            ]
+          ],
+          "keptLines": 18,
+          "note": "grep命中：产物vs源码thinking",
+          "reused": 0,
+          "reusedRetained": 0
+        },
+        {
+          "i": 5,
+          "msgIdx": 23,
+          "tool": "read",
+          "target": "C:/Users/a1829/Desktop/ki/core/src/provider/anthropic.ts",
+          "lines": 163,
+          "chars": 5435,
+          "ranges": [
+            [
+              1,
+              163
+            ]
+          ],
+          "keptLines": 163,
+          "note": "新版provider含thinking_delta分支",
+          "reused": 51,
+          "reusedRetained": 51
+        },
+        {
+          "i": 6,
+          "msgIdx": 23,
+          "tool": "read",
+          "target": "C:/Users/a1829/Desktop/ki/core/src/session/session.ts",
+          "lines": 121,
+          "chars": 3455,
+          "ranges": [
+            [
+              1,
+              121
+            ]
+          ],
+          "keptLines": 121,
+          "note": "session条目加thinking字段与参数",
+          "reused": 48,
+          "reusedRetained": 48
+        },
+        {
+          "i": 7,
+          "msgIdx": 23,
+          "tool": "grep",
+          "target": "C:/Users/a1829/Desktop/ki/core/src",
+          "lines": 23,
+          "chars": 2090,
+          "ranges": [
+            [
+              1,
+              23
+            ]
+          ],
+          "keptLines": 23,
+          "note": "core/src中thinking相关命中清单",
+          "reused": 4,
+          "reusedRetained": 4
+        },
+        {
+          "i": 8,
+          "msgIdx": 24,
+          "tool": "read",
+          "target": "C:/Users/a1829/Desktop/ki/core/src/agent/loop.ts",
+          "lines": 81,
+          "chars": 2980,
+          "ranges": [
+            [
+              1,
+              81
+            ]
+          ],
+          "keptLines": 81,
+          "note": "loop累积thinking并落会话",
+          "reused": 43,
+          "reusedRetained": 43
+        },
+        {
+          "i": 9,
+          "msgIdx": 26,
+          "tool": "bash",
+          "target": "findstr /C:\"thinking\" \"C:\\Users\\a1829\\.ki\\sessions\\f5a52e18\\13ece74d-7f80-4665-9",
+          "lines": 21,
+          "chars": 46869,
+          "ranges": [
+            [
+              1,
+              21
+            ]
+          ],
+          "keptLines": 21,
+          "note": "会话笔录：思考持久化确认与首证",
+          "reused": 0,
+          "reusedRetained": 0
+        },
+        {
+          "i": 10,
+          "msgIdx": 29,
+          "tool": "read",
+          "target": "C:/Users/a1829/Desktop/ki/core/src/rpc/server.ts",
+          "lines": 213,
+          "chars": 7111,
+          "ranges": [
+            [
+              1,
+              213
+            ]
+          ],
+          "keptLines": 213,
+          "note": "RPC服务：协议帧、请求分发、懒建会话",
+          "reused": 41,
+          "reusedRetained": 41
+        },
+        {
+          "i": 11,
+          "msgIdx": 29,
+          "tool": "read",
+          "target": "C:/Users/a1829/Desktop/ki/core/src/agent/loop.ts",
+          "lines": 141,
+          "chars": 4276,
+          "ranges": [
+            [
+              1,
+              141
+            ]
+          ],
+          "keptLines": 141,
+          "note": "AgentLoop：常量、思考级别、runTurn",
+          "reused": 38,
+          "reusedRetained": 38
+        },
+        {
+          "i": 12,
+          "msgIdx": 30,
+          "tool": "read",
+          "target": "C:/Users/a1829/Desktop/ki/core/src/agent/loop.ts",
+          "lines": 321,
+          "chars": 10910,
+          "ranges": [
+            [
+              1,
+              321
+            ]
+          ],
+          "keptLines": 321,
+          "note": "loop 终止/工具执行/确认/请求组装/重试/压缩",
+          "reused": 48,
+          "reusedRetained": 48
+        },
+        {
+          "i": 13,
+          "msgIdx": 33,
+          "tool": "read",
+          "target": "C:/Users/a1829/Desktop/ki/core/src/bin/ki-kernel.ts",
+          "lines": 139,
+          "chars": 4572,
+          "ranges": [
+            [
+              1,
+              136
+            ]
+          ],
+          "keptLines": 136,
+          "note": "内核入口: 参数解析、provider、loop/RPC 装配",
+          "reused": 22,
+          "reusedRetained": 22
+        },
+        {
+          "i": 14,
+          "msgIdx": 55,
+          "tool": "grep",
+          "target": "C:/Users/a1829/Desktop/ki/core/src",
+          "lines": 41,
+          "chars": 3598,
+          "ranges": [
+            [
+              1,
+              41
+            ]
+          ],
+          "keptLines": 41,
+          "note": "plan 模式测试用例与 loop 字段位置",
+          "reused": 7,
+          "reusedRetained": 7
+        },
+        {
+          "i": 15,
+          "msgIdx": 56,
+          "tool": "read",
+          "target": "C:/Users/a1829/Desktop/ki/core/src/agent/loop.ts",
+          "lines": 71,
+          "chars": 2483,
+          "ranges": [
+            [
+              16,
+              71
+            ]
+          ],
+          "keptLines": 56,
+          "note": "计划模式 #maybePlan/#generatePlan 实现",
+          "reused": 16,
+          "reusedRetained": 13
+        },
+        {
+          "i": 16,
+          "msgIdx": 66,
+          "tool": "read",
+          "target": "C:/Users/a1829/Desktop/ki/docs/design/agent-loop.md",
+          "lines": 119,
+          "chars": 4406,
+          "ranges": [
+            [
+              1,
+              119
+            ]
+          ],
+          "keptLines": 119,
+          "note": "Agent Loop 设计决策 R2-R6 与计划模式",
+          "reused": 9,
+          "reusedRetained": 9
+        },
+        {
+          "i": 17,
+          "msgIdx": 79,
+          "tool": "read",
+          "target": "C:/Users/a1829/Desktop/ki/p0-verify.mjs",
+          "lines": 38,
+          "chars": 2119,
+          "ranges": [
+            [
+              1,
+              38
+            ]
+          ],
+          "keptLines": 38,
+          "note": "Electron CDP E2E 验证脚本关键段",
+          "reused": 0,
+          "reusedRetained": 0
+        },
+        {
+          "i": 18,
+          "msgIdx": 91,
+          "tool": "bash",
+          "target": "cd /d \"C:\\Users\\a1829\\Desktop\\ki\" && git show 3556217 -- app/src/renderer/src/co",
+          "lines": 62,
+          "chars": 2686,
+          "ranges": [
+            [
+              1,
+              62
+            ]
+          ],
+          "keptLines": 62,
+          "note": "P0 修复 diff: error 阶段与空消息跳过",
+          "reused": 2,
+          "reusedRetained": 2
+        },
+        {
+          "i": 19,
+          "msgIdx": 98,
+          "tool": "bash",
+          "target": "cd /d \"C:\\Users\\a1829\\Desktop\\ki\" && git diff cde9271 HEAD -- core/src/agent/loo",
+          "lines": 56,
+          "chars": 3039,
+          "ranges": [
+            [
+              1,
+              56
+            ]
+          ],
+          "keptLines": 56,
+          "note": "loop.ts 新增 thinking/plan/摘要压缩 diff",
+          "reused": 0,
+          "reusedRetained": 0
+        },
+        {
+          "i": 20,
+          "msgIdx": 99,
+          "tool": "bash",
+          "target": "cd /d \"C:\\Users\\a1829\\Desktop\\ki\" && git diff cde9271 HEAD -- core/src/session/s",
+          "lines": 44,
+          "chars": 2422,
+          "ranges": [
+            [
+              1,
+              44
+            ]
+          ],
+          "keptLines": 44,
+          "note": "session 新增 thinking/plan/usage/summary 条目",
+          "reused": 1,
+          "reusedRetained": 1
+        },
+        {
+          "i": 21,
+          "msgIdx": 120,
+          "tool": "bash",
+          "target": "cd /d \"%TEMP%\" && curl -sL -o grill.md \"https://raw.githubusercontent.com/mattpo",
+          "lines": 84,
+          "chars": 9929,
+          "ranges": [
+            [
+              1,
+              56
+            ],
+            [
+              64,
+              84
+            ]
+          ],
+          "keptLines": 77,
+          "note": "grill-with-docs 说明、依赖 grilling/domain-modeling",
+          "reused": 0,
+          "reusedRetained": 0
+        },
+        {
+          "i": 22,
+          "msgIdx": 121,
+          "tool": "bash",
+          "target": "cd /d \"%TEMP%\" && curl -sL \"https://api.github.com/repos/mattpocock/skills/git/t",
+          "lines": 39,
+          "chars": 2174,
+          "ranges": [
+            [
+              1,
+              39
+            ]
+          ],
+          "keptLines": 39,
+          "note": "mattpocock/skills 仓库技能路径清单",
+          "reused": 3,
+          "reusedRetained": 3
+        },
+        {
+          "i": 23,
+          "msgIdx": 124,
+          "tool": "read",
+          "target": "C:/Users/a1829/AppData/Local/Temp/kisrc/skills/productivity/grilling/SKILL.md",
+          "lines": 30,
+          "chars": 2060,
+          "ranges": [
+            [
+              1,
+              30
+            ]
+          ],
+          "keptLines": 30,
+          "note": "grilling 技能 SKILL.md 全文",
+          "reused": 0,
+          "reusedRetained": 0
+        },
+        {
+          "i": 24,
+          "msgIdx": 124,
+          "tool": "read",
+          "target": "C:/Users/a1829/AppData/Local/Temp/kisrc/skills/engineering/domain-modeling/SKILL",
+          "lines": 76,
+          "chars": 3298,
+          "ranges": [],
+          "keptLines": 0,
+          "note": "与结果30重复，丢弃",
+          "reused": 28,
+          "reusedRetained": 0
+        },
+        {
+          "i": 25,
+          "msgIdx": 125,
+          "tool": "read",
+          "target": "C:/Users/a1829/AppData/Local/Temp/kisrc/skills/engineering/domain-modeling/CONTE",
+          "lines": 62,
+          "chars": 2384,
+          "ranges": [
+            [
+              1,
+              62
+            ]
+          ],
+          "keptLines": 62,
+          "note": "CONTEXT.md 格式规范与单/多上下文",
+          "reused": 0,
+          "reusedRetained": 0
+        },
+        {
+          "i": 26,
+          "msgIdx": 125,
+          "tool": "grep",
+          "target": "C:/Users/a1829/Desktop/ki/core/src",
+          "lines": 31,
+          "chars": 2614,
+          "ranges": [
+            [
+              1,
+              31
+            ]
+          ],
+          "keptLines": 31,
+          "note": "skills 功能在内核各处的接入点",
+          "reused": 0,
+          "reusedRetained": 0
+        },
+        {
+          "i": 27,
+          "msgIdx": 126,
+          "tool": "read",
+          "target": "C:/Users/a1829/Desktop/ki/core/src/skills/skills.ts",
+          "lines": 102,
+          "chars": 3436,
+          "ranges": [
+            [
+              1,
+              102
+            ]
+          ],
+          "keptLines": 102,
+          "note": "skills.ts 扫描/解析/清单实现",
+          "reused": 3,
+          "reusedRetained": 3
+        },
+        {
+          "i": 28,
+          "msgIdx": 127,
+          "tool": "read",
+          "target": "C:/Users/a1829/AppData/Local/Temp/kisrc/skills/engineering/domain-modeling/ADR-F",
+          "lines": 49,
+          "chars": 2829,
+          "ranges": [
+            [
+              1,
+              49
+            ]
+          ],
+          "keptLines": 49,
+          "note": "ADR 格式与准入门槛",
+          "reused": 2,
+          "reusedRetained": 2
+        },
+        {
+          "i": 29,
+          "msgIdx": 129,
+          "tool": "bash",
+          "target": "cd /d \"C:\\Users\\a1829\\Desktop\\ki\" && npx tsx -e \"import { scanSkills, formatSkil",
+          "lines": 24,
+          "chars": 7617,
+          "ranges": [
+            [
+              2,
+              24
+            ]
+          ],
+          "keptLines": 23,
+          "note": "tsx 导入 skills.js 报 MODULE_NOT_FOUND",
+          "reused": 0,
+          "reusedRetained": 0
+        },
+        {
+          "i": 30,
+          "msgIdx": 137,
+          "tool": "read",
+          "target": "C:/Users/a1829/.ki/skills/domain-modeling/SKILL.md",
+          "lines": 76,
+          "chars": 3265,
+          "ranges": [
+            [
+              1,
+              76
+            ]
+          ],
+          "keptLines": 76,
+          "note": "已安装 domain-modeling 技能 SKILL.md",
+          "reused": 2,
+          "reusedRetained": 2
+        }
+      ]
+    },
+    {
+      "band": [
+        142,
+        164
+      ],
+      "results": 4,
+      "chars": 21073,
+      "keptChars": 20414,
+      "renderedChars": 24298,
+      "calls": 1,
+      "usage": {
+        "in": 7866,
+        "out": 597,
+        "cacheRead": 640
+      },
+      "ms": 3630,
+      "parseOk": true,
+      "invalidRanges": 0,
+      "reuseStats": {
+        "total": 15,
+        "retained": 15,
+        "total40": 5,
+        "retained40": 5
+      },
+      "detail": [
+        {
+          "i": 1,
+          "msgIdx": 148,
+          "tool": "read",
+          "target": "C:/Users/a1829/Desktop/ki/core/src/mcp/manager.ts",
+          "lines": 251,
+          "chars": 7611,
+          "ranges": [
+            [
+              1,
+              251
+            ]
+          ],
+          "keptLines": 251,
+          "note": "MCP管理器：diff应用/连接/工具映射与命名",
+          "reused": 2,
+          "reusedRetained": 2
+        },
+        {
+          "i": 2,
+          "msgIdx": 151,
+          "tool": "read",
+          "target": "C:/Users/a1829/Desktop/ki/core/src/mcp/transport_stdio.ts",
+          "lines": 158,
+          "chars": 4704,
+          "ranges": [
+            [
+              1,
+              158
+            ]
+          ],
+          "keptLines": 158,
+          "note": "stdio传输：spawn、Windows命令解析、整树杀",
+          "reused": 6,
+          "reusedRetained": 6
+        },
+        {
+          "i": 3,
+          "msgIdx": 152,
+          "tool": "read",
+          "target": "C:/Users/a1829/Desktop/ki/core/src/mcp/client.ts",
+          "lines": 178,
+          "chars": 5708,
+          "ranges": [
+            [
+              1,
+              178
+            ]
+          ],
+          "keptLines": 178,
+          "note": "MCP客户端：握手、tools/list分页、调用与格式化",
+          "reused": 6,
+          "reusedRetained": 6
+        },
+        {
+          "i": 4,
+          "msgIdx": 160,
+          "tool": "read",
+          "target": "C:/Users/a1829/Desktop/ki/app/src/renderer/src/components/SettingsPage.tsx",
+          "lines": 76,
+          "chars": 3050,
+          "ranges": [
+            [
+              1,
+              76
+            ]
+          ],
+          "keptLines": 76,
+          "note": "MCP服务器配置表单：命令/参数/环境变量/URL",
+          "reused": 1,
+          "reusedRetained": 1
+        }
+      ]
+    },
+    {
+      "band": [
+        164,
+        219
+      ],
+      "results": 12,
+      "chars": 59879,
+      "keptChars": 46864,
+      "renderedChars": 52850,
+      "calls": 1,
+      "usage": {
+        "in": 23730,
+        "out": 2289,
+        "cacheRead": 768
+      },
+      "ms": 11155,
+      "parseOk": true,
+      "invalidRanges": 0,
+      "reuseStats": {
+        "total": 46,
+        "retained": 46,
+        "total40": 29,
+        "retained40": 29
+      },
+      "detail": [
+        {
+          "i": 1,
+          "msgIdx": 168,
+          "tool": "mcp__test__get-env",
+          "target": "",
+          "lines": 109,
+          "chars": 9441,
+          "ranges": [
+            [
+              1,
+              9
+            ],
+            [
+              20,
+              29
+            ],
+            [
+              58,
+              69
+            ]
+          ],
+          "keptLines": 31,
+          "note": "MCP测试返回的环境变量关键项",
+          "reused": 0,
+          "reusedRetained": 0
+        },
+        {
+          "i": 2,
+          "msgIdx": 177,
+          "tool": "grep",
+          "target": "C:/Users/a1829/Desktop/ki/core/src",
+          "lines": 41,
+          "chars": 3470,
+          "ranges": [
+            [
+              1,
+              41
+            ]
+          ],
+          "keptLines": 41,
+          "note": "thinking功能在core的分布索引",
+          "reused": 0,
+          "reusedRetained": 0
+        },
+        {
+          "i": 3,
+          "msgIdx": 180,
+          "tool": "read",
+          "target": "C:/Users/a1829/Desktop/ki/core/src/mcp/jsonrpc.ts",
+          "lines": 211,
+          "chars": 6312,
+          "ranges": [
+            [
+              1,
+              211
+            ]
+          ],
+          "keptLines": 211,
+          "note": "MCP JSON-RPC基座与SSE解析实现",
+          "reused": 3,
+          "reusedRetained": 3
+        },
+        {
+          "i": 4,
+          "msgIdx": 181,
+          "tool": "read",
+          "target": "C:/Users/a1829/Desktop/ki/core/src/mcp/transport_http.ts",
+          "lines": 114,
+          "chars": 3596,
+          "ranges": [
+            [
+              1,
+              114
+            ]
+          ],
+          "keptLines": 114,
+          "note": "MCP Streamable HTTP传输实现",
+          "reused": 1,
+          "reusedRetained": 1
+        },
+        {
+          "i": 5,
+          "msgIdx": 184,
+          "tool": "read",
+          "target": "C:/Users/a1829/Desktop/ki/core/src/agent/loop.ts",
+          "lines": 192,
+          "chars": 7285,
+          "ranges": [
+            [
+              1,
+              192
+            ]
+          ],
+          "keptLines": 192,
+          "note": "渐进式压缩三阶段与保留边界实现",
+          "reused": 31,
+          "reusedRetained": 31
+        },
+        {
+          "i": 6,
+          "msgIdx": 185,
+          "tool": "grep",
+          "target": "C:/Users/a1829/Desktop/ki/core/src",
+          "lines": 29,
+          "chars": 2706,
+          "ranges": [
+            [
+              1,
+              29
+            ]
+          ],
+          "keptLines": 29,
+          "note": "压缩阈值常量与视图状态接口索引",
+          "reused": 0,
+          "reusedRetained": 0
+        },
+        {
+          "i": 7,
+          "msgIdx": 185,
+          "tool": "grep",
+          "target": "C:/Users/a1829/Desktop/ki/docs",
+          "lines": 21,
+          "chars": 2099,
+          "ranges": [
+            [
+              1,
+              21
+            ]
+          ],
+          "keptLines": 21,
+          "note": "压缩设计文档要点(阶段/触发/边界)",
+          "reused": 0,
+          "reusedRetained": 0
+        },
+        {
+          "i": 8,
+          "msgIdx": 186,
+          "tool": "read",
+          "target": "C:/Users/a1829/Desktop/ki/core/src/session/session.ts",
+          "lines": 121,
+          "chars": 3797,
+          "ranges": [
+            [
+              1,
+              121
+            ]
+          ],
+          "keptLines": 121,
+          "note": "会话视图状态、上下文组装与污染登记",
+          "reused": 10,
+          "reusedRetained": 10
+        },
+        {
+          "i": 9,
+          "msgIdx": 188,
+          "tool": "bash",
+          "target": "cd /d \"C:\\Users\\a1829\\Desktop\\ki\" && findstr /N \"Compact compact contextWindow e",
+          "lines": 35,
+          "chars": 2299,
+          "ranges": [
+            [
+              1,
+              35
+            ]
+          ],
+          "keptLines": 35,
+          "note": "loop.ts压缩相关行号索引",
+          "reused": 0,
+          "reusedRetained": 0
+        },
+        {
+          "i": 10,
+          "msgIdx": 189,
+          "tool": "read",
+          "target": "C:/Users/a1829/Desktop/ki/core/src/agent/loop.ts",
+          "lines": 56,
+          "chars": 2416,
+          "ranges": [
+            [
+              1,
+              56
+            ]
+          ],
+          "keptLines": 56,
+          "note": "主循环流式处理、中断与溢出恢复",
+          "reused": 0,
+          "reusedRetained": 0
+        },
+        {
+          "i": 11,
+          "msgIdx": 210,
+          "tool": "bash",
+          "target": "cd /d \"C:\\Users\\a1829\\Desktop\\ki\" && findstr /S /I /N /C:\"codemode\" /C:\"code_mod",
+          "lines": 122,
+          "chars": 11213,
+          "ranges": [
+            [
+              1,
+              48
+            ],
+            [
+              94,
+              122
+            ]
+          ],
+          "keptLines": 77,
+          "note": "codemode功能在内核的分布与架构",
+          "reused": 0,
+          "reusedRetained": 0
+        },
+        {
+          "i": 12,
+          "msgIdx": 210,
+          "tool": "grep",
+          "target": "C:/Users/a1829/Desktop/ki",
+          "lines": 51,
+          "chars": 5245,
+          "ranges": [
+            [
+              1,
+              51
+            ]
+          ],
+          "keptLines": 51,
+          "note": "codemode在app端(UI/状态/设置)索引",
+          "reused": 1,
+          "reusedRetained": 1
+        }
+      ]
+    }
+  ]
+}

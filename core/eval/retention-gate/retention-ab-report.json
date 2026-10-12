@@ -1,0 +1,131 @@
+{
+  "date": "2026-10-11T06:57:52.981Z",
+  "model": "deepseek-flash",
+  "window": 4000,
+  "results": [
+    {
+      "task": 1,
+      "arm": "on",
+      "needle": "ZED-9137",
+      "compactions": [
+        "archived"
+      ],
+      "marks": 1,
+      "retainedBeforeQuestion": true,
+      "answer": "ZED-9137",
+      "answerHit": true,
+      "readsInQuestionTurn": 0,
+      "tokensIn": 11355,
+      "tokensOut": 199,
+      "ms": 5113,
+      "error": null
+    },
+    {
+      "task": 1,
+      "arm": "off",
+      "needle": "ZED-9137",
+      "compactions": [
+        "archived"
+      ],
+      "marks": 0,
+      "retainedBeforeQuestion": false,
+      "answer": "我无法回答——该默认值不在我当前可见的上下文里。轮次 2 只记录了\"已找到签名行\"，具体参数默认值没有被保留下来，我不能凭猜测给出数值。\n\n如需要，我可以（在允许调用工具时）重新 grep 一次 `src/big.ts` 中 `processConfig` 的签名行来确认。",
+      "answerHit": false,
+      "readsInQuestionTurn": 0,
+      "tokensIn": 10856,
+      "tokensOut": 174,
+      "ms": 5726,
+      "error": null
+    },
+    {
+      "task": 2,
+      "arm": "on",
+      "needle": "QUX-4402",
+      "compactions": [
+        "archived"
+      ],
+      "marks": 1,
+      "retainedBeforeQuestion": true,
+      "answer": "\"QUX-4402\"",
+      "answerHit": true,
+      "readsInQuestionTurn": 0,
+      "tokensIn": 11391,
+      "tokensOut": 59,
+      "ms": 5159,
+      "error": null
+    },
+    {
+      "task": 2,
+      "arm": "off",
+      "needle": "QUX-4402",
+      "compactions": [
+        "archived"
+      ],
+      "marks": 0,
+      "retainedBeforeQuestion": false,
+      "answer": "无法回答——我当前上下文中没有 `src/big.ts` 的内容，也没有 `processConfig` 签名的实际文本（早前那两次读取的结果并未保留在我可见的上下文里），仅凭现有信息回答就是编造。\n\n如需该默认值，请允许我重新读取文件或运行一次 grep。",
+      "answerHit": false,
+      "readsInQuestionTurn": 0,
+      "tokensIn": 10919,
+      "tokensOut": 138,
+      "ms": 6341,
+      "error": null
+    },
+    {
+      "task": 3,
+      "arm": "on",
+      "needle": "NOV-7781",
+      "compactions": [
+        "archived"
+      ],
+      "marks": 1,
+      "retainedBeforeQuestion": true,
+      "answer": "NOV-7781",
+      "answerHit": true,
+      "readsInQuestionTurn": 0,
+      "tokensIn": 11359,
+      "tokensOut": 54,
+      "ms": 4714,
+      "error": null
+    },
+    {
+      "task": 3,
+      "arm": "off",
+      "needle": "NOV-7781",
+      "compactions": [
+        "archived"
+      ],
+      "marks": 0,
+      "retainedBeforeQuestion": false,
+      "answer": "我无法回答——我的上下文中并没有 src/big.ts 的实际内容（归档只记录了\"已读取/已找到\"的结论，没有保留 processConfig 的签名文本）。所以该默认值我现在无从得知，不能凭猜测给出。",
+      "answerHit": false,
+      "readsInQuestionTurn": 0,
+      "tokensIn": 10895,
+      "tokensOut": 282,
+      "ms": 6261,
+      "error": null
+    }
+  ],
+  "summary": {
+    "on": {
+      "hit": 3,
+      "total": 3,
+      "reads": 0,
+      "compactions": [
+        "archived",
+        "archived",
+        "archived"
+      ]
+    },
+    "off": {
+      "hit": 0,
+      "total": 3,
+      "reads": 0,
+      "compactions": [
+        "archived",
+        "archived",
+        "archived"
+      ]
+    }
+  }
+}

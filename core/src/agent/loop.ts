@@ -15,6 +15,7 @@ import { PermissionGate } from "../perm/gate.js";
 import { ConfirmBroker } from "./confirm.js";
 import { executeToolUse, type ToolExecEnv } from "./tool-exec.js";
 import { extractFileOps, mergeFileIndex } from "../context/file-index.js";
+import { RETENTION_MIN_RESULT_CHARS, capRetained, extractRetentionMarks } from "../context/retention.js";
 import type { Session } from "../session/session.js";
 import type { SessionMessage } from "@ki/shared";
 import { estimateTokens, isAbortError, newId, sleep } from "../util/misc.js";
@@ -62,6 +63,8 @@ export interface AgentLoopOptions {
   thinkingLevel?: ThinkingLevel;
   /** 摘要/归档模型 (默认跟随主模型; Anthropic 用户可配 haiku 省钱) */
   summarizerModel?: string;
+  /** 痕迹留存 (R7-1): 默认开; false = 对照关闭 (A/B 验证用) */
+  retention?: boolean;
   /** 工作空间是否未被信任 (v3-0003): 项目上下文文件/技能未注入, read 项目文档计污染 */
   untrustedWorkspace?: boolean;
   /** codemode 内测 (0005): 启用时系统提示增加"何时用代码"引导 (工具本身由内核组装时加入) */
@@ -147,6 +150,7 @@ export class AgentLoop {
     this.#emitSessionInfo();
   }
 
+
   async runTurn(userText: string, opts?: { signal?: AbortSignal }): Promise<void> {
     if (this.busy) throw new Error("agent busy");
     if (!this.opts.session) throw new Error("no session"); // RPC 层保证: prompt 前已建会话
@@ -162,8 +166,11 @@ export class AgentLoop {
     const turnId = newId();
     const userMessageId = newId();
 
+    // 发出 turn 开始事件 (前端可显示 loading, 也可在中间事件里显示增量文本)
     this.emit({ type: "agent_start", turnId, userMessageId });
+    // 先落盘用户消息 (R2-3: 中断时可保留)
     this.#session.appendUser(userText, userMessageId);
+    // 先落盘用户消息后再改标题 (避免新会话标题被覆盖)
     if (this.#session.title === "新会话") {
       this.#session.setTitle(userText.replace(/\s+/g, " ").slice(0, 40));
     }
@@ -174,8 +181,8 @@ export class AgentLoop {
     } catch (err) {
       if (isAbortError(err)) {
         // 中断的流式场景已在 #loop 内处理; 此处兜底
-        this.emit({ type: "interrupted", turnId });
-      } else if (err instanceof ProviderError) {
+        this.emit({ type: "interrupted", turnId }); // 兜底: 没有任何输出
+      } else if (err instanceof ProviderError) {  // provider 层错误 (R2-2: 已重试)
         this.emit({
           type: "error",
           code: err.code,
@@ -202,29 +209,72 @@ export class AgentLoop {
   // ============ 内部 ============
 
   async #loop(turnId: string): Promise<void> {
-    const maxTurns = this.opts.maxTurns ?? MAX_TURNS;
+    const maxTurns = this.opts.maxTurns ?? MAX_TURNS;//最大100轮，避免死循环 (R2-4)
     let overflowRetried = false; // 溢出恢复只允许一次
     for (let turns = 0; turns < maxTurns; turns++) {
-      await this.#maybeCompact();
-      const request = this.#buildRequest();
-      const assistantMessageId = newId();
-      const toolUses: { id: string; name: string; input: unknown }[] = [];
-      let partialText = "";
 
-      const stream = this.#streamWithRetry(request);
-      let partialThinking = "";
+      /**
+       * 渐进式压缩
+       * 
+       * 先看初始条件，什么时候压缩？如果用户调用 /compact 命令，或者当前上下文占用超过窗口的 85%，就会触发压缩。
+       * 
+       * 如果进入压缩，分三个阶段：
+       * 
+       * 1. 工具结果驱逐：将旧的工具结果正文替换为占位符，减少上下文占用。
+       * 
+       * 2. 结构化归档：将旧消息归档为摘要，保留最近的对话内容。保留每一次用户与ai交互信息的结构化语句，比如 ```轮次 N: 意图=...; 动作=...; 结论=...; 文件=...```
+       * 
+       *  2.1 如果归档后仍然超出阈值，就会将所有归档合并为单条压缩摘要。
+       * 
+       * 3. 兜底截断：如果归档失败，就会直接截断早期内容，保留最近的对话内容，并存入占位符，提示用户早期内容已省略。
+       * 
+       */
+      await this.#maybeCompact();
+      
+      /**
+       * 组装上下文: 系统提示 + 历史消息 (含工具调用/结果/压缩) + 完整工具信息 + 模型 + 中断信号 + 思考预算
+       * 
+       * 我们看看这个方法分别做了什么：
+       * 
+       * ```
+       * return {
+       *   system: this.#buildSystemPrompt(),  //系统提示词，包含模型人设、指导原则、可用工具（name+简要用途snippet）、可用skill、CLAUDE.md&AGENTS.md内容、当前工作目录等信息
+       *   messages: this.#toProviderMessages(),  //将 session.jsonl 文件内的消息转换为 Provider 消息格式，包含用户消息、助手消息、工具调用和工具结果，也包括工具调用的摘要信息。另外，这一方法也排除了压缩前的归档消息，避免模型看到过多的历史内容。
+       *   tools: this.opts.tools.map((t) => ({   //给出工具完整信息，name+description+inputSchema，因为 ki 的原生工具数量很少，直接给模型完整信息，避免模型去额外查找工具用途
+       *     name: t.name,
+       *     description: t.description,
+       *     inputSchema: t.inputSchema,
+       *   })),
+       *   model: this.opts.model,  
+       *   signal: this.abort.signal,   //中断信号，允许外部中止当前 LLM 调用
+       *   thinking: { enabled: this.thinkingLevel !== "off", budget: THINKING_BUDGETS[this.thinkingLevel] ?? 0 },
+       * };
+       * ```
+       * 
+       */
+      const request = this.#buildRequest();
+
+      const assistantMessageId = newId(); // 本轮助手消息 ID (R2-3: 中断时可保留部分文本)
+      
+      const toolUses: { id: string; name: string; input: unknown }[] = [];// 本轮助手消息的工具调用列表 (顺序执行)，先构建容器，后续流式中间事件追加
+
+      let partialText = ""; // 本轮助手消息的文本增量 (流式中间事件追加)
+
+      const stream = this.#streamWithRetry(request);  //惰性异步生成器：此处不发请求，首次迭代才真正调 provider；内置指数退避重试（仅"尚未产出任何增量"的 retryable 错误才重试，防重复文本）
+
+      let partialThinking = ""; // 本轮助手消息的思考增量 (流式中间事件追加)
       try {
         for await (const ev of stream) {
-          if (ev.type === "text") {
+          if (ev.type === "text") { //模型输出文本
             partialText += ev.delta;
             this.emit({ type: "message_delta", turnId, messageId: assistantMessageId, delta: ev.delta });
-          } else if (ev.type === "thinking") {
+          } else if (ev.type === "thinking") {  //思考意图
             partialThinking += ev.delta;
             this.emit({ type: "thinking_delta", turnId, messageId: assistantMessageId, delta: ev.delta });
-          } else if (ev.type === "tool_use") {
-            toolUses.push(ev);
-          } else if (ev.type === "usage") {
-            this.usage = {
+          } else if (ev.type === "tool_use") {  //工具调用意图
+            toolUses.push(ev); 
+          } else if (ev.type === "usage") { //api用量信息
+            this.usage = {  
               inputTokens: this.usage.inputTokens + ev.usage.inputTokens,
               outputTokens: this.usage.outputTokens + ev.usage.outputTokens,
               cacheRead: (this.usage.cacheRead ?? 0) + (ev.usage.cacheRead ?? 0),
@@ -251,25 +301,31 @@ export class AgentLoop {
           turns--; // 重试不消耗轮次预算
           continue;
         }
+        //立马抛出错误，交给上层处理（runTurn 内 try/catch 处理），下面的逻辑（包括发出结束事件、判断是否终止、工具意图截获与工具调用回填等）根本不会执行
         throw err;
       }
 
       // 流式结束: 文本完成 (无论本轮是否有工具调用)
       this.emit({ type: "message_complete", turnId, messageId: assistantMessageId });
 
-      if (toolUses.length === 0) {
-        // 主终止条件: 模型不再调用工具
+      if (toolUses.length === 0) {//不再调用工具时，agent loop要结束，此时将数据落盘到 session
         if (partialText.trim() || partialThinking.trim()) {
           this.#session.appendAssistant(assistantMessageId, partialText, [], false, partialThinking || undefined);
         }
         // 用量增量落盘 (重启后上下文占用不重置)
         this.#persistUsage();
-        this.emit({ type: "agent_done", turnId, usage: this.usage });
-        this.#emitSessionInfo();
+        this.emit({ type: "agent_done", turnId, usage: this.usage }); //发出 agent_done 事件，通知前端本轮结束
+        this.#emitSessionInfo();  
         return;
       }
 
-      // 顺序执行工具 (R2-1)
+
+      /**
+       * 至此，单次 loop 的 LLM 调用就结束了，接下来要进行工具执行，如果没有的话代表本次 loop 直接结束。
+       * 
+       */
+
+      //先把本轮助手消息的文本、工具调用意图、思考过程落盘到 session.jsonl 文件中，供后续工具执行时使用
       this.#session.appendAssistant(
         assistantMessageId,
         partialText,
@@ -277,11 +333,12 @@ export class AgentLoop {
           id: tu.id,
           tool: tu.name as ToolName,
           params: tu.input,
-          summary: summarizeToolCall(tu.name as ToolName, tu.input),
+          summary: summarizeToolCall(tu.name as ToolName, tu.input),  //用来在前端显示这次调用是用来干什么的
         })),
         false,
         partialThinking || undefined,
       );
+      // 处理本轮助手消息的工具调用意图 (顺序执行)
       for (const tu of toolUses) {
         await this.#executeTool(turnId, tu, assistantMessageId);
       }
@@ -448,7 +505,6 @@ export class AgentLoop {
   }
 
   // ---- 重试 (R2-2): 指数退避, 最多 3 次; 已产生输出的错误不重试 (避免重复文本) ----
-
   async *#streamWithRetry(req: StreamRequest): AsyncGenerator<ProviderEvent> {
     let attempt = 0;
     let delay = this.opts.retryDelayMs ?? 1000;
@@ -481,12 +537,14 @@ export class AgentLoop {
   }
 
   async #maybeCompact(force = false, instructions?: string): Promise<void> {
-    // 强制压缩 (溢出恢复/手动) 重置本轮防抖
+    // 强制压缩 (溢出恢复/手动) 重置本轮（this Turn 而非 Loop）防抖
     if (force) {
       this.compactedThisTurn = false;
     }
+    // 防抖: 每轮只压缩一次 (避免多轮循环中频繁压缩)
     if (this.compactedThisTurn) return;
     const window = this.opts.contextWindow ?? 200_000;
+    //非强制压缩，且当前上下文占用小于窗口的 85%，则不进行压缩
     if (!force && this.#estimateTokens() < window * COMPACT_THRESHOLD) return;
 
     this.compactedThisTurn = true;
@@ -519,14 +577,22 @@ export class AgentLoop {
       return;
     }
 
-    // 阶段 1: 工具结果驱逐 (零 LLM 调用): 旧工具结果正文 → 占位
+    // 阶段 1: 工具结果驱逐 + 痕迹留存 (零 LLM 调用): 大结果 → 留存视图或占位; 小结果带内整块保留
     if (keepFrom > view.evictBefore) {
       const inRange = messages.slice(archivedTo, keepFrom);
       const evictCount = inRange.reduce(
-        (n, m) => n + (m.role === "assistant" ? m.toolCalls.filter((t) => t.result).length : 0),
+        (n, m) =>
+          n +
+          (m.role === "assistant"
+            ? m.toolCalls.filter((t) => t.result && t.result.content.length >= RETENTION_MIN_RESULT_CHARS).length
+            : 0),
         0,
       );
-      this.#session.setViewState(view.archives, keepFrom);
+      // 痕迹留存: 保留"压缩前已被引用/编辑/复读命中"的大结果行区间 (R7-1; 闸门报告: docs/design/retention-gate.md)
+      const newMarks = this.opts.retention === false ? [] : extractRetentionMarks(messages, view.evictBefore, keepFrom);
+      const retained = capRetained(messages, [...view.retained, ...newMarks]);
+      const keptLines = newMarks.reduce((n, m) => n + m.ranges.reduce((s, [a, b]) => s + (b - a + 1), 0), 0);
+      this.#session.setViewState(view.archives, keepFrom, undefined, retained);
       // 手动压缩以保留预算为目标 (否则会提前停在自动阀值上); 自动维持 85% 阀值
       const target = force ? keepTokens : window * COMPACT_THRESHOLD;
       if (this.#estimateTokens() < target) {
@@ -535,7 +601,7 @@ export class AgentLoop {
           state: "completed",
           stage: "evicted",
           foldedTurns: 0,
-          summary: `已清理 ${evictCount} 处旧工具结果（需要时可重新读取）`,
+          summary: `已清理 ${evictCount} 处旧工具结果${newMarks.length > 0 ? `（其中 ${newMarks.length} 处留存痕迹 ${keptLines} 行）` : ""}（需要时可重新读取）`,
         });
         return;
       }

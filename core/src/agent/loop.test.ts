@@ -291,6 +291,41 @@ test("loop: 渐进式压缩阶段 1 — 工具结果驱逐 (零 LLM 调用)", as
   }
 });
 
+test("loop: 渐进式压缩 — 痕迹留存 (命中引用 → 留存视图; 未命中 → 占位; 小结果保留)", async () => {
+  const h = makeLoop(new FakeProvider([[{ type: "text", delta: "好的" }]]), { contextWindow: 4000 });
+  try {
+    const s = h.session;
+    const needle = "const uniqueNeedleValue = computeSomething(1234);";
+    const bigTraced = `${Array.from({ length: 80 }, (_, i) => `filler line ${i} with enough text`).join("\n")}\n${needle}`;
+    const bigUntraced = Array.from({ length: 80 }, (_, i) => `other line ${i} with enough text xyz`).join("\n");
+    s.appendUser("第一轮: 看看代码");
+    s.appendAssistant("a1", "", [
+      { id: "c1", tool: "read", params: { path: "big.ts" }, summary: "读取 big.ts" },
+      { id: "c2", tool: "read", params: { path: "other.ts" }, summary: "读取 other.ts" },
+      { id: "c3", tool: "ls", params: { path: "." }, summary: "列目录" },
+    ]);
+    s.appendToolResult("c1", bigTraced);
+    s.appendToolResult("c2", bigUntraced);
+    s.appendToolResult("c3", "small ok");
+    s.appendAssistant("a2", `关键行: ${needle}`, []);
+    s.appendUser("第二轮");
+    s.appendAssistant("a3", "y".repeat(6000), []);
+
+    await h.loop.runTurn("第三轮");
+    const comp = h.events.ofType("compaction");
+    assert.equal(comp[1]!.state, "completed");
+    assert.equal(comp[1]!.stage, "evicted");
+    assert.ok(comp[1]!.summary!.includes("留存"), `摘要应报告留存: ${comp[1]!.summary}`);
+    const flat = JSON.stringify(h.provider.lastRequest!.messages);
+    assert.ok(flat.includes("[留存视图: read big.ts"), "命中痕迹的大结果应渲染留存视图");
+    assert.ok(flat.includes(needle), "保留行应在视图中");
+    assert.ok(flat.includes("small ok"), "小结果带内整块保留");
+    assert.ok(flat.includes("[已驱逐] read other.ts"), "未命中的大结果退回占位");
+  } finally {
+    cleanupTempDir(h.dir);
+  }
+});
+
 test("loop: 渐进式压缩阶段 2 — 驱逐不够 → 结构化归档 (haiku)", async () => {
   // 全文本历史 (无工具结果可驱逐) → 触发归档调用; 调用顺序: 归档 → 主循环
   const h = makeLoop(

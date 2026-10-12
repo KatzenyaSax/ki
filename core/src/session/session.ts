@@ -5,6 +5,7 @@ import crypto from "node:crypto";
 import type { ContextSource, SessionInfo, SessionMessage, SessionToolCall, ToolName, Usage, WorkspaceSummary } from "@ki/shared";
 import { newId } from "../util/misc.js";
 import { type FileIndex, formatFileIndex, isEmptyFileIndex } from "../context/file-index.js";
+import { RETENTION_MIN_RESULT_CHARS, formatTarget, renderRetentionView, type RetainedMark } from "../context/retention.js";
 
 /**
  * 会话 (Session): 消息历史 JSONL 持久化, 每事件落盘 (R5-3)。
@@ -58,6 +59,8 @@ export type SessionEntry =
       evictBefore: number;
       /** 文件索引 ((借鉴 pi): 跨压缩累积, 旧条目缺省为空) */
       files?: FileIndex;
+      /** 留存标记 (痕迹留存): 跨压缩累积, 旧条目缺省为空 */
+      retained?: RetainedMark[];
     }
   // 上下文污染登记 (v3-0003): 引入不可信外部内容的操作 (web/MCP/出界 read/未信任项目文档)
   | { id: string; parentId?: string; ts: number; kind: "taint"; sources: ContextSource[] }
@@ -88,10 +91,12 @@ export class Session {
     archives: { from: number; to: number; text: string }[];
     evictBefore: number;
     files: FileIndex;
+    retained: RetainedMark[];
   } = {
     archives: [],
     evictBefore: 0,
     files: { read: [], modified: [] },
+    retained: [],
   };
   /** 上下文污染来源 (去重累积; 持久化, 重放后污染状态不丢失) */
   private taintSources: ContextSource[] = [];
@@ -210,12 +215,18 @@ export class Session {
     this.#append(entry);
   }
 
-  /** 设置视图状态快照 (归档条目 + 驱逐边界; 写 JSONL, 重放取最后一条) */
-  setViewState(archives: { from: number; to: number; text: string }[], evictBefore: number, files?: FileIndex): void {
+  /** 设置视图状态快照 (归档条目 + 驱逐边界 + 留存标记; 写 JSONL, 重放取最后一条) */
+  setViewState(
+    archives: { from: number; to: number; text: string }[],
+    evictBefore: number,
+    files?: FileIndex,
+    retained?: RetainedMark[],
+  ): void {
     this.viewState = {
       archives,
       evictBefore: Math.max(0, Math.min(evictBefore, this.messages.length)),
       files: files ?? this.viewState.files,
+      retained: retained ?? this.viewState.retained,
     };
     const entry: SessionEntry = {
       id: newId(),
@@ -224,17 +235,28 @@ export class Session {
       archives: this.viewState.archives,
       evictBefore: this.viewState.evictBefore,
       files: this.viewState.files,
+      retained: this.viewState.retained,
     };
     this.#append(entry);
   }
 
-  getViewState(): { archives: { from: number; to: number; text: string }[]; evictBefore: number; files: FileIndex } {
-    return { archives: [...this.viewState.archives], evictBefore: this.viewState.evictBefore, files: this.viewState.files };
+  getViewState(): {
+    archives: { from: number; to: number; text: string }[];
+    evictBefore: number;
+    files: FileIndex;
+    retained: RetainedMark[];
+  } {
+    return {
+      archives: [...this.viewState.archives],
+      evictBefore: this.viewState.evictBefore,
+      files: this.viewState.files,
+      retained: this.viewState.retained.map((m) => ({ ...m, ranges: m.ranges.map((r) => [...r] as [number, number]) })),
+    };
   }
 
-  /** 是否已有压缩视图 (归档或驱逐) */
+  /** 是否已有压缩视图 (归档/驱逐/留存) */
   hasViewState(): boolean {
-    return this.viewState.archives.length > 0 || this.viewState.evictBefore > 0;
+    return this.viewState.archives.length > 0 || this.viewState.evictBefore > 0 || this.viewState.retained.length > 0;
   }
 
   // ---- 上下文污染 (v3-0003) ----
@@ -259,20 +281,36 @@ export class Session {
     return this.taintSources.length > 0;
   }
 
-  /** LLM 组装视图 (渐进式压缩): 归档条目 + 文件索引 + 保留段 + 旧工具结果驱逐为占位 */
+  /** LLM 组装视图 (渐进式压缩): 归档条目 + 归档期留存片段 + 文件索引 + 保留段 + 驱逐时渲染留存视图 */
   getContextMessages(): SessionMessage[] {
-    const { archives, evictBefore, files } = this.viewState;
+    const { archives, evictBefore, files, retained } = this.viewState;
     const archivedTo = archives.length > 0 ? archives[archives.length - 1]!.to : 0;
 
-    // 基础: 归档合成条 + 文件索引条 + 保留段 (深拷贝保留段, 驱逐会在拷贝上改)
+    // 基础: 归档合成条 + 文件索引条 + 保留段 (深拷贝保留段, 驱逐/留存渲染会在拷贝上改)
     const base: SessionMessage[] = [];
     if (archives.length > 0) {
-      base.push({
-        id: "__archives__",
-        role: "user",
-        text: `[早期对话归档]\n${archives.map((a) => a.text).join("\n\n")}`,
-        ts: 0,
-      });
+      let text = `[早期对话归档]\n${archives.map((a) => a.text).join("\n\n")}`;
+      // 归档带的留存片段: 附在归档条后, 跨归档存活 (R7-1 Q6)
+      const archivedMarks = retained.filter((m) => m.bandTo <= archivedTo);
+      if (archivedMarks.length > 0) {
+        const calls = this.#toolCallMap();
+        const frags: string[] = [];
+        for (const mark of archivedMarks) {
+          const tc = calls.get(mark.toolUseId);
+          if (!tc?.result) continue;
+          frags.push(
+            renderRetentionView({
+              tool: tc.tool,
+              target: formatTarget(tc.params),
+              content: tc.result.content,
+              ranges: mark.ranges,
+              archived: true,
+            }),
+          );
+        }
+        if (frags.length > 0) text += `\n\n[归档期留存片段]\n${frags.join("\n\n")}`;
+      }
+      base.push({ id: "__archives__", role: "user", text, ts: 0 });
     }
     if (!isEmptyFileIndex(files)) {
       base.push({
@@ -286,8 +324,9 @@ export class Session {
       base.push(structuredClone(m));
     }
 
-    // 驱逐: messages 下标 < evictBefore 的助手消息的工具结果 → 占位
+    // 驱逐 + 留存: messages 下标 < evictBefore 的助手消息的大结果 → 留存视图 或 占位; 小结果带内整块保留 (R7-1 Q4)
     if (evictBefore > 0) {
+      const markByToolUse = new Map(retained.map((m) => [m.toolUseId, m]));
       const syntheticCount = (archives.length > 0 ? 1 : 0) + (isEmptyFileIndex(files) ? 0 : 1);
       for (let k = 0; k < base.length; k++) {
         // base 下标 k 对应 messages 下标: k - 合成条数 + archivedTo
@@ -296,13 +335,37 @@ export class Session {
         const msg = base[k]!;
         if (msg.role !== "assistant") continue;
         for (const tc of msg.toolCalls) {
-          if (tc.result && !tc.result.content.startsWith("[已驱逐]")) {
+          if (!tc.result) continue;
+          if (tc.result.content.length < RETENTION_MIN_RESULT_CHARS) continue; // 小结果不驱逐
+          if (tc.result.content.startsWith("[已驱逐]")) continue;
+          const mark = markByToolUse.get(tc.id);
+          if (mark && mark.bandTo > archivedTo) {
+            tc.result = {
+              ...tc.result,
+              content: renderRetentionView({
+                tool: tc.tool,
+                target: formatTarget(tc.params),
+                content: tc.result.content,
+                ranges: mark.ranges,
+              }),
+            };
+          } else {
             tc.result = { ...tc.result, content: `[已驱逐] ${placeholderFor(tc)} — 需要时重新读取` };
           }
         }
       }
     }
     return base;
+  }
+
+  /** toolUseId → 工具调用 (归档留存片段渲染用) */
+  #toolCallMap(): Map<string, SessionToolCall> {
+    const map = new Map<string, SessionToolCall>();
+    for (const m of this.messages) {
+      if (m.role !== "assistant") continue;
+      for (const tc of m.toolCalls) map.set(tc.id, tc);
+    }
+    return map;
   }
 
   // ---- 读取 ----
@@ -384,8 +447,13 @@ export class Session {
         break;
       }
       case "view_state": {
-        // 最后一条生效; 旧格式无 files 字段 → 保持空索引
-        this.viewState = { archives: entry.archives, evictBefore: entry.evictBefore, files: entry.files ?? { read: [], modified: [] } };
+        // 最后一条生效; 旧格式无 files/retained 字段 → 缺省为空
+        this.viewState = {
+          archives: entry.archives,
+          evictBefore: entry.evictBefore,
+          files: entry.files ?? { read: [], modified: [] },
+          retained: entry.retained ?? [],
+        };
         break;
       }
       case "taint": {
@@ -400,6 +468,7 @@ export class Session {
           archives: [{ from: 0, to: entry.from, text: entry.text }],
           evictBefore: entry.from,
           files: { read: [], modified: [] },
+          retained: [],
         };
         break;
       }

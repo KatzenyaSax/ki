@@ -1,0 +1,132 @@
+{
+  "date": "2026-10-11T06:58:59.563Z",
+  "model": "deepseek-flash",
+  "window": 4000,
+  "results": [
+    {
+      "task": 1,
+      "arm": "on",
+      "needle": "ZED-9137",
+      "compactions": [
+        "archived"
+      ],
+      "marks": 1,
+      "retainedBeforeQuestion": true,
+      "answer": "`\"ZED-9137\"`。\n\n签名在 `src/big.ts` 第 81 行：\n\n```ts\nexport function processConfig(env = \"prod\", retries = 7, flag = \"ZED-9137\") {\n```\n\n即 `flag` 的默认值是字符串 `\"ZED-9137\"`。",
+      "answerHit": true,
+      "readsInQuestionTurn": 1,
+      "tokensIn": 11581,
+      "tokensOut": 221,
+      "ms": 6555,
+      "error": null
+    },
+    {
+      "task": 1,
+      "arm": "off",
+      "needle": "ZED-9137",
+      "compactions": [
+        "archived",
+        "merged"
+      ],
+      "marks": 0,
+      "retainedBeforeQuestion": false,
+      "answer": "已确认（之前未完成的部分）：\n\n**位置**：`src/big.ts` 第 81 行\n\n```ts\nexport function processConfig(env = \"prod\", retries = 7, flag = \"ZED-9137\") {\n```\n\n**`flag` 参数默认值 = `\"ZED-9137\"`**（另外 `env` 默认 `\"prod\"`，`retries` 默认 `",
+      "answerHit": true,
+      "readsInQuestionTurn": 1,
+      "tokensIn": 14501,
+      "tokensOut": 408,
+      "ms": 15694,
+      "error": null
+    },
+    {
+      "task": 2,
+      "arm": "on",
+      "needle": "QUX-4402",
+      "compactions": [
+        "archived"
+      ],
+      "marks": 1,
+      "retainedBeforeQuestion": true,
+      "answer": "`src/big.ts:81`：\n\n```ts\nexport function processConfig(env = \"prod\", retries = 7, flag = \"QUX-4402\") {\n```\n\n**flag 的默认值是 `\"QUX-4402\"`**（字符串）。",
+      "answerHit": true,
+      "readsInQuestionTurn": 1,
+      "tokensIn": 11924,
+      "tokensOut": 402,
+      "ms": 7962,
+      "error": null
+    },
+    {
+      "task": 2,
+      "arm": "off",
+      "needle": "QUX-4402",
+      "compactions": [
+        "archived"
+      ],
+      "marks": 0,
+      "retainedBeforeQuestion": false,
+      "answer": "`flag` 参数的默认值是字符串 `\"QUX-4402\"`。\n\n签名位于 `src/big.ts:81`：\n\n```ts\nexport function processConfig(env = \"prod\", retries = 7, flag = \"QUX-4402\") {\n```",
+      "answerHit": true,
+      "readsInQuestionTurn": 1,
+      "tokensIn": 11278,
+      "tokensOut": 310,
+      "ms": 8010,
+      "error": null
+    },
+    {
+      "task": 3,
+      "arm": "on",
+      "needle": "NOV-7781",
+      "compactions": [
+        "archived"
+      ],
+      "marks": 1,
+      "retainedBeforeQuestion": true,
+      "answer": "`flag` 的默认值是 `\"NOV-7781\"`。\n\n完整签名（`src/big.ts:81`）：\n\n```ts\nexport function processConfig(env = \"prod\", retries = 7, flag = \"NOV-7781\") {\n```\n\n顺带一提：`env` 默认 `\"prod\"`，`retries` 默认 `7`。",
+      "answerHit": true,
+      "readsInQuestionTurn": 0,
+      "tokensIn": 11597,
+      "tokensOut": 319,
+      "ms": 17206,
+      "error": null
+    },
+    {
+      "task": 3,
+      "arm": "off",
+      "needle": "NOV-7781",
+      "compactions": [
+        "archived"
+      ],
+      "marks": 0,
+      "retainedBeforeQuestion": false,
+      "answer": "`src/big.ts:81`：\n\n```ts\nexport function processConfig(env = \"prod\", retries = 7, flag = \"NOV-7781\") {\n```\n\n`flag` 是第三个参数，默认值为字符串 `\"NOV-7781\"`。（文件里 `processConfig` 仅此一处定义。）",
+      "answerHit": true,
+      "readsInQuestionTurn": 1,
+      "tokensIn": 11401,
+      "tokensOut": 495,
+      "ms": 8357,
+      "error": null
+    }
+  ],
+  "summary": {
+    "on": {
+      "hit": 3,
+      "total": 3,
+      "reads": 2,
+      "compactions": [
+        "archived",
+        "archived",
+        "archived"
+      ]
+    },
+    "off": {
+      "hit": 3,
+      "total": 3,
+      "reads": 3,
+      "compactions": [
+        "archived/merged",
+        "archived",
+        "archived"
+      ]
+    }
+  }
+}

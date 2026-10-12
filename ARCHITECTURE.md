@@ -89,3 +89,7 @@
 - ✅ **安全模型 (0003)**: 权限门三态 (read/write/sensitive)；敏感判定 = 秘密路径 ∨ 工作区外 ∨ 上下文已污染；出界确认 = 穿透会话级放行；出界 read 静默 + 污染登记 (JSONL 持久化)；秘密路径读写确认；工作空间信任 (首开询问/不信任只展示不注入)；系统提示加固 (tool_output XML + 不可信声明)。细节: docs/design/security.md。
 - ✅ **子代理 (0004)**: 模型自主派发 `subagent(task)`；独立上下文 (内存会话不落盘)；工具全套禁嵌套；权限继承会话级放行 (autoApprove 穿透，敏感确认仍生效)；折叠卡片 UI + `subagent_event` 转发；防爆 (轮次上限/超时/中断传播)。细节: docs/design/subagent.md。
 - ✅ **codemode (0005, 内测默认关)**: 形态 A `run_code(code)` 元工具 — 模型自选，代码在子进程执行 (tsx 直跑 TS, cwd=workspace, 60s 超时 + 输出上限 + 中断传播)；代码内 `tools.*` 经工具桥回宿主照常过权限门 (确认/卡片标注 `origin="codemode"`)；权限两层 (run_code 自身确认展示完整代码预览)；`code_exec_event` 子事件转发 (结构仿 subagent_event)；设置页开关 → 内核 `--codemode` 动态增删工具。细节: docs/design/codemode.md。
+
+## V4 进度 (痕迹留存)
+
+- ✅ **痕迹留存 (0006, IMPLEMENTED)**: 压缩时零 LLM 提取“使用痕迹”命中行 → 留存视图（带行号 + 显式缺口 + 邻域）；标记随 view_state 跨归档存活；小结果带内整块保留。原“留存蒸馏”方案经离线闸门否决（判定质量≈随机；痕迹选择器 9.4% 体积覆盖 80% 显式引用）。两段闸门均已通过（离线: docs/design/retention-gate.md；行为 A/B: 只凭上下文 3/3 vs 0/3）。细节: docs/design/agent-loop.md R7-1、docs/adr/0006、docs/design/retention-gate.md。

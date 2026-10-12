@@ -1,0 +1,2 @@
+=== stop_reason=end_turn blocks=thinking,text ===
+{"results":[{"i":1,"ranges":[[37,44],[63,115],[128,156],[159,169],[187,195],[199,214]],"note":"MCP管理器：diff连接、工具聚合与调用包装"},{"i":2,"ranges":[[32,78],[130,157]],"note":"stdio传输：spawn与Windows命令解析"},{"i":3,"ranges":[[9,12],[65,116],[145,173]],"note":"MCP客户端：握手、工具列表分页、调用与结果格式化"},{"i":4,"ranges":[[11,18],[20,48]],"note":"MCP配置表单：连接方式与stdio字段"}]}

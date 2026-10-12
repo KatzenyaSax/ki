@@ -1,0 +1,2 @@
+=== stop_reason=end_turn blocks=thinking,text ===
+{"results":[{"i":1,"ranges":[[37,44],[85,115],[128,142],[199,207]],"note":"MCP管理器：配置diff、连接与工具包装"},{"i":2,"ranges":[[8,12],[32,50],[130,143]],"note":"stdio传输spawn与Windows命令解析"},{"i":3,"ranges":[[46,48],[65,91],[128,142]],"note":"MCP客户端握手与传输创建"},{"i":4,"ranges":[[13,18],[22,25],[26,34]],"note":"MCP服务器配置表单：连接方式与命令参数"}]}
