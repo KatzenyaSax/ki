@@ -62,10 +62,14 @@ export type ToolUseOutcome =
   | { kind: "unknown"; message: string };
 
 export async function executeToolUse(env: ToolExecEnv, tu: ToolUseRef, signal: AbortSignal): Promise<ToolUseOutcome> {
+  // 查找对应的工具
   const tool = env.getTools().find((t) => t.name === tu.name);
+  // 生成工具调用摘要
   const summary = summarizeToolCall(tu.name as ToolName, tu.input);
+  // 工具调用所属轮次 (顶层调用必有; 子事件可省略)
   const turnId = tu.turnId ?? "";
 
+  // 工具不存在 → 直接失败
   if (!tool) {
     env.emit({
       type: "tool_call",
@@ -81,6 +85,7 @@ export async function executeToolUse(env: ToolExecEnv, tu: ToolUseRef, signal: A
     return { kind: "unknown", message: `未知工具: ${tu.name}` };
   }
 
+  //工具存在 → 发出工具调用事件 (前端可显示工具调用意图)
   env.emit({
     type: "tool_call",
     turnId,
@@ -116,6 +121,8 @@ export async function executeToolUse(env: ToolExecEnv, tu: ToolUseRef, signal: A
     ...(env.confirmOrigin ? { origin: env.confirmOrigin } : {}),
   };
   const wasAutoApprove = env.gate.autoApprove;
+
+  //需要用户在前端确认 → 发出确认请求事件 (前端可弹窗)
   const decision = await env.gate.check(assessment.access, confirmPayload, (req) => {
     env.emit({ type: "tool_status", turnId, toolCallId: req.toolCallId, status: "waiting_confirm" });
     env.emit({ type: "confirm_request", ...req });
@@ -131,6 +138,7 @@ export async function executeToolUse(env: ToolExecEnv, tu: ToolUseRef, signal: A
     return { kind: "rejected", message: "用户拒绝了该操作" };
   }
 
+  //到此，工具已存在、权限已评定、用户已确认 → 执行工具
   env.emit({ type: "tool_status", turnId, toolCallId: tu.id, status: "running" });
   try {
     const result = await tool.execute(tu.input, {
@@ -140,6 +148,7 @@ export async function executeToolUse(env: ToolExecEnv, tu: ToolUseRef, signal: A
       turnId: tu.turnId,
       messageId: tu.messageId,
     });
+
     // 污染登记 (v3-0003): 工具自带来源 (web/MCP) + 评定出的路径来源 (仅成功读入时)
     const sources = [...(result.contextSources ?? []), ...(result.isError ? [] : assessment.taint)];
     if (sources.length > 0) env.session?.appendTaint(sources);
@@ -151,6 +160,8 @@ export async function executeToolUse(env: ToolExecEnv, tu: ToolUseRef, signal: A
       content: result.content,
       truncated: result.truncated,
     });
+
+    //回填工具结果到session本地 (供后续轮次使用)
     env.session?.appendToolResult(tu.id, result.content, { truncated: result.truncated, isError: result.isError });
     return { kind: "result", result };
   } catch (err) {
