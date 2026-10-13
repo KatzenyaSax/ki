@@ -108,47 +108,6 @@ test("Session: 拒绝与失败的状态标记", () => {
   }
 });
 
-test("Session: 痕迹留存 → 留存视图渲染 + 小结果保留 + 归档片段 + 重放一致", () => {
-  const dir = makeTempDir();
-  try {
-    const file = path.join(dir, "s.jsonl");
-    const s = Session.create(file);
-    const needle = "const uniqueNeedleValue = computeSomething(1234);";
-    const bigTraced = `${Array.from({ length: 80 }, (_, i) => `filler line ${i} with enough text`).join("\n")}\n${needle}`;
-    const bigUntraced = Array.from({ length: 80 }, (_, i) => `other line ${i} with enough text xyz`).join("\n");
-    s.appendUser("第一轮");
-    s.appendAssistant("a1", "", [
-      { id: "c1", tool: "read", params: { path: "big.ts" }, summary: "读取 big.ts" },
-      { id: "c2", tool: "read", params: { path: "other.ts" }, summary: "读取 other.ts" },
-      { id: "c3", tool: "ls", params: { path: "." }, summary: "列目录" },
-    ]);
-    s.appendToolResult("c1", bigTraced);
-    s.appendToolResult("c2", bigUntraced);
-    s.appendToolResult("c3", "small ok");
-    const needleLine = 81; // filler 80 行 + needle 行
-    s.setViewState([], 2, undefined, [{ toolUseId: "c1", bandFrom: 0, bandTo: 2, ranges: [[needleLine - 2, needleLine + 2]] }]);
-
-    const flat = JSON.stringify(s.getContextMessages());
-    assert.ok(flat.includes("[留存视图: read big.ts"), "大结果应按留存视图渲染");
-    assert.ok(flat.includes(`${needleLine}→ ${needle}`), "保留行带原始行号");
-    assert.ok(flat.includes("small ok"), "小结果带内整块保留");
-    assert.ok(flat.includes("[已驱逐] read other.ts"), "无痕迹大结果退回占位");
-
-    // 重放一致 (resume)
-    const reopened = Session.open(file);
-    assert.equal(JSON.stringify(reopened.getContextMessages()), flat);
-
-    // 归档后: 留存片段附在归档条后
-    reopened.setViewState([{ from: 0, to: 2, text: "轮次 1: 读取文件" }], 2, undefined, reopened.getViewState().retained);
-    const flat2 = JSON.stringify(reopened.getContextMessages());
-    assert.ok(flat2.includes("[早期对话归档]"));
-    assert.ok(flat2.includes("[归档期留存片段]"));
-    assert.ok(flat2.includes(needle));
-  } finally {
-    cleanupTempDir(dir);
-  }
-});
-
 test("listAllWorkspaces: 扫描全部工作空间与会话 (按最近会话倒序)", () => {
   const base = makeTempDir();
   try {

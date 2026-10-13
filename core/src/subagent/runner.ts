@@ -38,8 +38,6 @@ export interface SubagentRunnerOptions {
   contextWindow?: number;
   thinkingLevel?: ThinkingLevel;
   summarizerModel?: string;
-  /** 痕迹留存 (R7-1): 默认开; false = 对照关闭 (A/B 验证用) */
-  retention?: boolean;
   untrustedWorkspace?: boolean;
   /** codemode (0005): 子循环同步开启代码模式引导 (工具集由父循环透传) */
   codemodeEnabled?: boolean;
@@ -98,7 +96,6 @@ export class SubagentRunner {
       contextWindow: this.opts.contextWindow,
       thinkingLevel: this.opts.thinkingLevel,
       summarizerModel: this.opts.summarizerModel,
-      retention: this.opts.retention,
       untrustedWorkspace: this.opts.untrustedWorkspace,
       codemodeEnabled: this.opts.codemodeEnabled,
       maxTurns,

@@ -37,8 +37,6 @@ interface Args {
   trusted: boolean;
   /** codemode 内测 (0005): 启用时工具集加入 run_code (默认关) */
   codemode: boolean;
-  /** 痕迹留存 (R7-1): 默认开; --no-retention = 对照关闭 (A/B 验证用) */
-  retention: boolean;
 }
 
   /** 按模型目录解析: 显式设置 > 远程目录 > 内置目录 > 默认 (pi 同款机制) */
@@ -60,7 +58,6 @@ function parseArgs(argv: string[]): Args {
     thinking: "medium",
     trusted: true,
     codemode: false,
-    retention: true,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
@@ -109,9 +106,6 @@ function parseArgs(argv: string[]): Args {
         }
         break;
       }
-      case "--no-retention":
-        args.retention = false;
-        break;
     }
   }
   return args;
@@ -182,7 +176,6 @@ async function main(): Promise<void> {
     contextWindow: resolveContextWindowWithCatalog(args.model, args.contextWindow),
     untrustedWorkspace: !args.trusted,
     codemodeEnabled: args.codemode,
-    retention: args.retention,
     subagentRunner: { interruptAll: () => subagentHolder.runner?.interruptAll() },
   });
   const subagentRunner = new SubagentRunner({
@@ -198,7 +191,6 @@ async function main(): Promise<void> {
     thinkingLevel: args.thinking,
     untrustedWorkspace: !args.trusted,
     codemodeEnabled: args.codemode,
-    retention: args.retention,
     emit,
   });
   subagentHolder.runner = subagentRunner;
