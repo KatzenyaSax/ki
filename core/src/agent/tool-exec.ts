@@ -1,4 +1,4 @@
-import type { AgentEvent, ConfirmDecision, ContextSource, ToolName } from "@ki/shared";
+import type { AgentEvent, ConfirmDecision, ContextSource, FileChange, ToolName } from "@ki/shared";
 import type { Tool, ToolResult } from "../tools/tool.js";
 import { summarizeToolCall } from "../tools/index.js";
 import type { ConfirmRequestPayload, PermissionGate } from "../perm/gate.js";
@@ -23,7 +23,7 @@ export interface ToolExecSession {
   appendToolResult(
     toolUseId: string,
     content: string,
-    opts?: { truncated?: boolean; isError?: boolean; rejected?: boolean },
+    opts?: { truncated?: boolean; isError?: boolean; rejected?: boolean; changes?: FileChange[] },
   ): void;
 }
 
@@ -159,10 +159,15 @@ export async function executeToolUse(env: ToolExecEnv, tu: ToolUseRef, signal: A
       toolCallId: tu.id,
       content: result.content,
       truncated: result.truncated,
+      ...(result.changes && result.changes.length > 0 ? { changes: result.changes } : {}),
     });
 
-    //回填工具结果到session本地 (供后续轮次使用)
-    env.session?.appendToolResult(tu.id, result.content, { truncated: result.truncated, isError: result.isError });
+    //回填工具结果到session本地 (供后续轮次使用; changes 一并持久化供 resume/Diff)
+    env.session?.appendToolResult(tu.id, result.content, {
+      truncated: result.truncated,
+      isError: result.isError,
+      changes: result.changes,
+    });
     return { kind: "result", result };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

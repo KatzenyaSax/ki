@@ -95,6 +95,17 @@ test("loop: 写工具确认 → allow 执行 (R4-1)", async () => {
     await p;
     assert.ok(fs.existsSync(path.join(h.dir, "out.txt")));
     assert.equal(h.events.ofType("tool_status").some((s) => s.status === "rejected"), false);
+    // diff 元数据: write 新文件 → created + 行级统计, 且回填到会话 (供 resume 后看 Diff)
+    const result = h.events.ofType("tool_result")[0]!;
+    const change = result.changes?.[0];
+    assert.ok(change, "tool_result 应携带 changes");
+    assert.equal(change.path, "out.txt");
+    assert.equal(change.created, true);
+    assert.equal(change.added, 1);
+    assert.equal(change.removed, 0);
+    assert.ok(change.diff?.includes("+hello"));
+    const calls = h.session.getMessages().flatMap((m) => (m.role === "assistant" ? m.toolCalls : []));
+    assert.equal(calls[0]!.changes?.[0]!.path, "out.txt");
   } finally {
     cleanupTempDir(h.dir);
   }

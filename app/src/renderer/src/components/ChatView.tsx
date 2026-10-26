@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { SessionMessage, ThinkingLevel, Usage } from "@ki/shared";
+import type { FileChange, SessionMessage, ThinkingLevel, Usage } from "@ki/shared";
 import type { KiApp, Notice, ToolCardState } from "../state.js";
 import { activeProviderOf } from "../state.js";
 import { CodeBlock } from "./CodeBlock.js";
@@ -41,10 +42,135 @@ function StatusGlyph({ status }: { status: ToolCardState["status"] }) {
   }
 }
 
+// ============ 文件变更 / Diff ============
+
+function sumChanges(changes: FileChange[]): { added: number; removed: number } {
+  return changes.reduce(
+    (acc, c) => ({ added: acc.added + c.added, removed: acc.removed + c.removed }),
+    { added: 0, removed: 0 },
+  );
+}
+
+/** 折叠头部的 +N/-N (真实统计) */
+function ChangeStat({ changes }: { changes?: FileChange[] }) {
+  if (!changes || changes.length === 0) return null;
+  const { added, removed } = sumChanges(changes);
+  if (added === 0 && removed === 0) return null;
+  return (
+    <span className="tool-change-stat" title={`${changes.length} 个文件 · +${added} / -${removed}`}>
+      <span className="change-add">+{added}</span>
+      <span className="change-del">-{removed}</span>
+    </span>
+  );
+}
+
+/** 子代理 / codemode 内层工具行上的紧凑变更标记 */
+function InlineChanges({ changes, onDiff }: { changes?: FileChange[]; onDiff: (c: FileChange) => void }) {
+  if (!changes || changes.length === 0) return null;
+  const { added, removed } = sumChanges(changes);
+  const first = changes.find((c) => c.diff);
+  return (
+    <span className="inline-changes">
+      {added > 0 && <span className="change-add">+{added}</span>}
+      {removed > 0 && <span className="change-del">-{removed}</span>}
+      {first && (
+        <button type="button" className="link-btn" onClick={() => onDiff(first)}>
+          Diff
+        </button>
+      )}
+    </span>
+  );
+}
+
+/** 工具卡片展开后的文件变更列表 */
+function ChangeList({ changes, onDiff }: { changes: FileChange[]; onDiff: (c: FileChange) => void }) {
+  return (
+    <div className="change-list">
+      {changes.map((c, i) => (
+        <div className="change-row" key={`${c.path}-${i}`}>
+          <Icon name="file" size={13} className="change-icon" />
+          <span className="change-path" title={c.path}>
+            {c.path}
+          </span>
+          {c.created && <span className="change-tag">新建</span>}
+          <span className="change-add">+{c.added}</span>
+          <span className="change-del">-{c.removed}</span>
+          {c.diff ? (
+            <button type="button" className="link-btn" onClick={() => onDiff(c)}>
+              查看 Diff
+            </button>
+          ) : (
+            <span className="change-note">{c.diffTruncated ? "diff 已省略" : "无 diff"}</span>
+          )}
+          {c.diff && c.diffTruncated && <span className="change-note">已截断</span>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** unified diff 查看器 (行级着色, 只读) */
+function DiffDialog({ change, onClose }: { change: FileChange; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const lines = (change.diff ?? "").split("\n");
+  return (
+    <div className="dialog-backdrop" onClick={onClose}>
+      <div className="dialog diff-dialog" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+        <div className="dialog-head">
+          <div className="dialog-title diff-title">
+            <Icon name="file" size={15} />
+            <span className="diff-title-path" title={change.path}>
+              {change.path}
+            </span>
+            <span className="change-add">+{change.added}</span>
+            <span className="change-del">-{change.removed}</span>
+            {change.created && <span className="change-tag">新建</span>}
+          </div>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭">
+            <Icon name="x" size={15} />
+          </button>
+        </div>
+        {change.diffTruncated && (
+          <p className="details-note">Diff 过大，仅展示前一部分；增删行数统计仍然完整。</p>
+        )}
+        <div className="diff-view">
+          {lines.map((line, i) => {
+            const cls = line.startsWith("@@")
+              ? "diff-hunk"
+              : line.startsWith("+")
+                ? "diff-add"
+                : line.startsWith("-")
+                  ? "diff-del"
+                  : "diff-ctx";
+            return (
+              <div key={i} className={`diff-line ${cls}`}>
+                {line || " "}
+              </div>
+            );
+          })}
+        </div>
+        <div className="dialog-actions">
+          <button className="btn primary" onClick={onClose}>
+            关闭
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ============ 工具卡片 ============
 
 function ToolCard({ card }: { card: ToolCardState }) {
   const [open, setOpen] = useState(false);
+  const [diff, setDiff] = useState<FileChange | null>(null);
   const isSubagent = card.tool === "subagent";
   const isRunCode = card.tool === "run_code";
   // 失败节点默认展开, 错误细节不用二次点击
@@ -63,6 +189,7 @@ function ToolCard({ card }: { card: ToolCardState }) {
         </span>
         <span className="tool-name">{card.tool}</span>
         <span className="tool-summary">{card.summary}</span>
+        <ChangeStat changes={card.changes} />
         {duration && <span className="tool-duration">{duration}</span>}
         <Icon name="chevronDown" size={13} className={`tool-expand${open ? " open" : ""}`} />
       </button>
@@ -80,6 +207,7 @@ function ToolCard({ card }: { card: ToolCardState }) {
                       <StatusGlyph status={t.status} />
                     </span>
                     <span className="subagent-tool-summary">{t.summary}</span>
+                    <InlineChanges changes={t.changes} onDiff={setDiff} />
                   </div>
                 ))}
               </div>
@@ -105,12 +233,19 @@ function ToolCard({ card }: { card: ToolCardState }) {
                           <StatusGlyph status={t.status} />
                         </span>
                         <span className="subagent-tool-summary">{t.summary}</span>
+                        <InlineChanges changes={t.changes} onDiff={setDiff} />
                         <span className="info-badge">codemode</span>
                       </div>
                     ))}
                   </div>
                 </>
               )}
+            </>
+          )}
+          {card.changes && card.changes.length > 0 && (
+            <>
+              <div className="tool-card-label">文件变更</div>
+              <ChangeList changes={card.changes} onDiff={setDiff} />
             </>
           )}
           {!isRunCode && (
@@ -132,6 +267,7 @@ function ToolCard({ card }: { card: ToolCardState }) {
           {!card.result && !card.error && <div className="tool-card-label">{STATUS_LABEL[card.status]}</div>}
         </div>
       )}
+      {diff && createPortal(<DiffDialog change={diff} onClose={() => setDiff(null)} />, document.body)}
     </div>
   );
 }

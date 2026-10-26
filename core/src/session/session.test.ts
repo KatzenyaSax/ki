@@ -16,7 +16,9 @@ test("Session: 写入与重放 (resume) 保持一致", () => {
     s.appendAssistant("msg-1", "好的，我先看看。", [
       { id: "call-1", tool: "ls", params: { path: "." }, summary: "列出目录" },
     ]);
-    s.appendToolResult("call-1", "file a.txt\nfile b.txt");
+    s.appendToolResult("call-1", "file a.txt\nfile b.txt", {
+      changes: [{ path: "a.txt", added: 1, removed: 0, diff: "@@ -1,0 +1,1 @@\n+a" }],
+    });
     s.appendAssistant("msg-2", "这是文件列表。", []);
     assert.equal(s.title, "第一个会话");
     assert.equal(s.getMessages().length, 3);
@@ -30,6 +32,9 @@ test("Session: 写入与重放 (resume) 保持一致", () => {
     if (second.role !== "assistant") throw new Error("unreachable");
     assert.equal(second.toolCalls[0]!.status, "done");
     assert.equal(second.toolCalls[0]!.result!.content, "file a.txt\nfile b.txt");
+    assert.deepEqual(second.toolCalls[0]!.changes, [
+      { path: "a.txt", added: 1, removed: 0, diff: "@@ -1,0 +1,1 @@\n+a" },
+    ]);
   } finally {
     cleanupTempDir(dir);
   }

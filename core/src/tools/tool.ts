@@ -1,4 +1,4 @@
-import type { ContextSource, ToolName } from "@ki/shared";
+import type { ContextSource, FileChange, ToolName } from "@ki/shared";
 
 /** 工具层: 每个工具 = {name, schema, execute} (ARCHITECTURE.md) */
 
@@ -9,6 +9,8 @@ export interface ToolResult {
   isError?: boolean;
   /** 该结果引入的不可信外部上下文来源 (v3-0003: web/MCP 等; 内核据此登记污染) */
   contextSources?: ContextSource[];
+  /** 文件变更元数据 (edit/write; 只给 UI, 不进模型上下文) */
+  changes?: FileChange[];
 }
 
 export interface ToolContext {

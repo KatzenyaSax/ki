@@ -155,3 +155,44 @@ test("工具: htmlToText 基本净化", () => {
   assert.equal(text.includes("alert"), false);
   assert.equal(text.includes("body{}"), false);
 });
+
+test("工具: edit/write 产出 diff 元数据 (+N/-N + unified diff)", async () => {
+  const dir = makeTempDir();
+  try {
+    const w = tool("write");
+    const created = await w.execute({ path: "src/a.ts", content: "const a = 1;\nconst b = 2;\n" }, ctx(dir));
+    const c0 = created.changes?.[0];
+    assert.ok(c0, "write 新文件应有 changes");
+    assert.equal(c0.path, "src/a.ts");
+    assert.equal(c0.created, true);
+    assert.equal(c0.added, 2);
+    assert.equal(c0.removed, 0);
+    assert.ok(c0.diff?.includes("+const a = 1;"));
+
+    const e = tool("edit");
+    const edited = await e.execute(
+      { path: "src/a.ts", oldText: "const b = 2;", newText: "const b = 3;\nconst c = 4;" },
+      ctx(dir),
+    );
+    const c1 = edited.changes?.[0];
+    assert.ok(c1, "edit 应有 changes");
+    assert.equal(c1.added, 2);
+    assert.equal(c1.removed, 1);
+    assert.equal(c1.created, undefined);
+    assert.ok(c1.diff?.startsWith("@@"));
+    assert.ok(c1.diff?.includes("-const b = 2;"));
+    assert.ok(c1.diff?.includes("+const c = 4;"));
+
+    const overwritten = await w.execute({ path: "src/a.ts", content: "const a = 1;\n" }, ctx(dir));
+    const c2 = overwritten.changes?.[0];
+    assert.ok(c2, "write 覆盖应有 changes");
+    assert.equal(c2.added, 0);
+    assert.equal(c2.removed, 2);
+
+    // 内容未变 → 不伪造 0/0 元数据
+    const noop = await w.execute({ path: "src/a.ts", content: "const a = 1;\n" }, ctx(dir));
+    assert.equal(noop.changes, undefined);
+  } finally {
+    cleanupTempDir(dir);
+  }
+});

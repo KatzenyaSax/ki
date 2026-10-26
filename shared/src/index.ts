@@ -29,6 +29,30 @@ export interface Usage {
   cacheWrite?: number;
 }
 
+// ============ 文件变更 (diff 元数据) ============
+
+/**
+ * 文件级变更摘要 (edit/write 产出)。
+ * 与工具结果正文分离: 正文进模型上下文, 这份元数据只给 UI 用 (含 resume)。
+ * 只统计「编辑/写入工具」直接造成的改动, 不含 bash 等命令的副作用。
+ */
+export interface FileChange {
+  /** 相对工作区路径 (工作区外保留绝对路径, 统一使用 /) */
+  path: string;
+  /** 新增行数 */
+  added: number;
+  /** 删除行数 */
+  removed: number;
+  /** 新建文件 */
+  created?: boolean;
+  /** 删除文件 (预留; 当前无删除工具) */
+  deleted?: boolean;
+  /** unified diff (带 @@ hunk); 过大或不可计时省略 */
+  diff?: string;
+  /** diff 因体积/行数上限被截断或省略 */
+  diffTruncated?: boolean;
+}
+
 export type ErrorCode = "auth" | "rate_limit" | "network" | "api" | "tool" | "internal";
 
 export type ToolStatus = "queued" | "waiting_confirm" | "running" | "done" | "failed" | "rejected";
@@ -104,7 +128,7 @@ export type AgentEvent =
   // 工具调用: 卡片单一事实源 (messageId 关联发起调用的助手消息, 纯工具回复也能建立卡片归属)
   | { type: "tool_call"; turnId: string; toolCallId: string; messageId: string; tool: ToolName; params: unknown; summary: string }
   | { type: "tool_status"; turnId: string; toolCallId: string; status: ToolStatus; error?: string }
-  | { type: "tool_result"; turnId: string; toolCallId: string; content: string; truncated?: boolean }
+  | { type: "tool_result"; turnId: string; toolCallId: string; content: string; truncated?: boolean; changes?: FileChange[] }
 
   // 确认弹窗 (复用 toolCallId 与卡片关联, 弹窗是卡片的投影)
   // v3-0003: 敏感确认携带原因与污染来源 (sensitive=true 时前端不提供"本次会话全部允许")
@@ -220,6 +244,8 @@ export interface SessionToolCall {
   summary: string;
   status: ToolStatus;
   result?: { content: string; truncated?: boolean; isError?: boolean };
+  /** 文件变更元数据 (edit/write; 持久化, resume 后 Diff 仍可用) */
+  changes?: FileChange[];
 }
 
 export type SessionMessage =

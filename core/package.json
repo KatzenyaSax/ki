@@ -23,7 +23,8 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.50.0",
-    "@ki/shared": "*"
+    "@ki/shared": "*",
+    "diff": "^9.0.0"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

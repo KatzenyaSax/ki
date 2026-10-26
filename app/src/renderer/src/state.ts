@@ -2,6 +2,7 @@ import { useEffect, useReducer, useRef, useCallback } from "react";
 import type {
   AgentEvent,
   ConfirmDecision,
+  FileChange,
   McpServerConfig,
   McpServerInfo,
   Response,
@@ -31,6 +32,8 @@ export interface ToolCardState {
   /** 本次运行内实测的执行时间 (事件到达时间; resume 后无数据 → 不展示) */
   startedAt?: number;
   endedAt?: number;
+  /** 文件变更元数据 (edit/write; 工具结果携带, 持久化) */
+  changes?: FileChange[];
   /** 子代理进度 (v3-0004: tool === "subagent" 时, 由 subagent_event 驱动) */
   sub?: SubagentCardState;
   /** codemode 代码内工具调用 (0005: tool === "run_code" 时, 由 code_exec_event 驱动) */
@@ -41,13 +44,13 @@ export interface ToolCardState {
 export interface SubagentCardState {
   /** 子循环流式文本 (结论文本, 完成后由父卡片 result 定稿) */
   text: string;
-  tools: { id: string; tool: ToolName; summary: string; status: ToolStatus; error?: string }[];
+  tools: { id: string; tool: ToolName; summary: string; status: ToolStatus; error?: string; changes?: FileChange[] }[];
   phase: "running" | "done" | "error";
 }
 
 /** codemode 折叠卡片内容 (0005): 代码内工具调用序列; 日志与 return 值在父卡片 result */
 export interface CodeExecCardState {
-  tools: { id: string; tool: ToolName; summary: string; status: ToolStatus; error?: string }[];
+  tools: { id: string; tool: ToolName; summary: string; status: ToolStatus; error?: string; changes?: FileChange[] }[];
 }
 
 export interface Notice {
@@ -213,6 +216,13 @@ function applySubagentEvent(state: UiState, parentId: string, event: AgentEvent)
         patch = { tools };
         break;
       }
+      case "tool_result": {
+        const tools = event.changes?.length
+          ? sub.tools.map((t) => (t.id === event.toolCallId ? { ...t, changes: event.changes } : t))
+          : sub.tools;
+        patch = { tools };
+        break;
+      }
       case "agent_done":
         patch = { phase: "done" };
         break;
@@ -246,6 +256,11 @@ function applyCodeExecEvent(state: UiState, parentId: string, event: AgentEvent)
         tools = tools.map((t) =>
           t.id === event.toolCallId ? { ...t, status: event.status, error: event.error ?? t.error } : t,
         );
+        break;
+      case "tool_result":
+        if (event.changes?.length) {
+          tools = tools.map((t) => (t.id === event.toolCallId ? { ...t, changes: event.changes } : t));
+        }
         break;
       default:
         break;
@@ -369,7 +384,11 @@ export function reducer(state: UiState, action: Action): UiState {
           if (!card) return state;
           const cards = {
             ...state.cards,
-            [e.toolCallId]: { ...card, result: { content: e.content, truncated: e.truncated } },
+            [e.toolCallId]: {
+              ...card,
+              result: { content: e.content, truncated: e.truncated },
+              ...(e.changes && e.changes.length > 0 ? { changes: e.changes } : {}),
+            },
           };
           return { ...state, cards };
         }
@@ -484,6 +503,7 @@ export function reducer(state: UiState, action: Action): UiState {
                 params: tc.params,
                 status: tc.status,
                 result: tc.result,
+                changes: tc.changes,
               };
             }
           }

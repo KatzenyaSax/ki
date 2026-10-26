@@ -39,6 +39,14 @@ TAVILY_API_KEY 存在 → Tavily (api.tavily.com)
 - 出界 read 的污染来源由内核 `assessToolCall` 评定后登记 (工具不感知安全策略)
 - `ToolContext.toolCallId`: 子代理事件转发需要与父卡片关联 (v3-0004)
 
+## 文件变更元数据 (UI diff)
+
+- `ToolResult.changes`: edit/write 写盘后计算行级 diff (added/removed + unified diff), 仅 edit/write 直接造成的改动
+- 只给 UI: 不进入模型上下文 (`content` 保持原样), 但随 `tool_result` 事件发送并持久化到会话 JSONL (resume 后 Diff 仍可用)
+- 上限: 源文件 20k 行 / 2MB (超出不算 diff, 不显示假 0); diff 文本 500 行 / 60k 字符 (超出只截断文本, 增删统计仍完整)
+- 二进制文件 / 内容未变 → 不产出元数据; bash 等命令的副作用不在其中
+- 依赖: `diff` (结构化 hunk + 行级统计)
+
 ## 验证
 
 - 单元: edit 多处替换 (原子性: 一处失败全部不写), 白名单 20 断言, htmlToText 净化 — 42 测试全过

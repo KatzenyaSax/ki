@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
-import type { ContextSource, SessionInfo, SessionMessage, SessionToolCall, ToolName, Usage, WorkspaceSummary } from "@ki/shared";
+import type { ContextSource, FileChange, SessionInfo, SessionMessage, SessionToolCall, ToolName, Usage, WorkspaceSummary } from "@ki/shared";
 import { newId } from "../util/misc.js";
 import { type FileIndex, formatFileIndex, isEmptyFileIndex } from "../context/file-index.js";
 
@@ -34,6 +34,8 @@ export type SessionEntry =
       truncated?: boolean;
       isError?: boolean;
       rejected?: boolean;
+      /** 文件变更元数据 (edit/write; 持久化, resume 后 Diff 仍可用) */
+      changes?: FileChange[];
     }
   // 用量增量条目 (agent_done 时追加, 重放时累加 = 会话总用量, 重启不丢失)
   | {
@@ -160,7 +162,7 @@ export class Session {
   appendToolResult(
     toolUseId: string,
     content: string,
-    opts: { truncated?: boolean; isError?: boolean; rejected?: boolean } = {},
+    opts: { truncated?: boolean; isError?: boolean; rejected?: boolean; changes?: FileChange[] } = {},
   ): void {
     const entry: SessionEntry = {
       id: newId(),
@@ -370,6 +372,7 @@ export class Session {
         if (!tc) return;
         tc.status = entry.rejected ? "rejected" : entry.isError ? "failed" : "done";
         tc.result = { content: entry.content, truncated: entry.truncated, isError: entry.isError };
+        if (entry.changes && entry.changes.length > 0) tc.changes = entry.changes;
         break;
       }
       case "usage": {

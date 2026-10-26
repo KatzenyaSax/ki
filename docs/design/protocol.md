@@ -43,7 +43,11 @@ type AgentEvent =
       status: "queued" | "waiting_confirm" | "running" | "done" | "failed" | "rejected";
       error?: string }
   | { type: "tool_result"; turnId: string; toolCallId: string;
-      content: string; truncated?: boolean }                  // R5-2: 100k 截断
+      content: string; truncated?: boolean;                   // R5-2: 100k 截断
+      changes?: FileChange[] }                                // diff 元数据 (edit/write): 只给 UI, 不进模型上下文; 持久化到会话
+
+  // 文件变更元数据 (edit/write 直接造成的改动; bash 副作用不在此列)
+  // interface FileChange { path; added; removed; created?; deleted?; diff?; diffTruncated? }
 
   // 确认弹窗 (R4-1: 无限挂起, 挂起中可 interrupt)
   // R7-1: 复用 toolCallId 与卡片关联, 弹窗是卡片的投影 (单一事实源), 不重复发送工具信息

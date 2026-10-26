@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { Tool } from "./tool.js";
+import { computeFileChange } from "../util/diff.js";
 
 /** 单处替换 */
 interface EditOp {
@@ -64,7 +65,11 @@ const edit: Tool = {
       await fs.writeFile(abs, content, "utf8");
       const oldLines = original.split("\n").length;
       const newLines = content.split("\n").length;
-      return { content: `已修改 ${abs}: ${applied} 处替换, ${oldLines} 行 → ${newLines} 行` };
+      const change = computeFileChange({ cwd: ctx.cwd, path: abs, before: original, after: content });
+      return {
+        content: `已修改 ${abs}: ${applied} 处替换, ${oldLines} 行 → ${newLines} 行`,
+        ...(change ? { changes: [change] } : {}),
+      };
     }
 
     // 模式 ①: 单处替换
@@ -82,8 +87,10 @@ const edit: Tool = {
     await fs.writeFile(abs, updated, "utf8");
     const oldLines = original.split("\n").length;
     const newLines = updated.split("\n").length;
+    const change = computeFileChange({ cwd: ctx.cwd, path: abs, before: original, after: updated });
     return {
       content: `已修改 ${abs}: 替换 ${replaceAll ? count : 1} 处, ${oldLines} 行 → ${newLines} 行`,
+      ...(change ? { changes: [change] } : {}),
     };
   },
 };

@@ -1463,6 +1463,160 @@ pre.code-block {
   margin-top: 6px;
 }
 
+/* 文件变更 / Diff 元数据 */
+
+.tool-change-stat {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.change-add {
+  color: #15803d;
+}
+
+.change-del {
+  color: #b91c1c;
+}
+
+.change-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.change-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-raised);
+  font-size: 11px;
+}
+
+.change-icon {
+  flex: none;
+  color: var(--text-faint);
+}
+
+.change-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.change-tag {
+  flex: none;
+  font-size: 10px;
+  line-height: 1.6;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  border-radius: 999px;
+  padding: 0 6px;
+}
+
+.change-row .change-add,
+.change-row .change-del {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.change-row .link-btn {
+  flex: none;
+  font-size: 11.5px;
+}
+
+.change-note {
+  flex: none;
+  color: var(--text-faint);
+  font-size: 10.5px;
+}
+
+.inline-changes {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 8px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+}
+
+.inline-changes .link-btn {
+  font-family: var(--mono);
+  font-size: 10.5px;
+}
+
+/* Diff 查看器 */
+
+.diff-dialog {
+  width: 780px;
+  max-width: 92vw;
+}
+
+.diff-title {
+  min-width: 0;
+  max-width: 78%;
+}
+
+.diff-title-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.diff-view {
+  margin-top: 10px;
+  padding: 6px 0;
+  max-height: 56vh;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-subtle);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.diff-line {
+  padding: 0 12px;
+  white-space: pre;
+}
+
+.diff-hunk {
+  color: #1d4ed8;
+  background: #eff6ff;
+}
+
+.diff-add {
+  color: #15803d;
+  background: #f0fdf4;
+}
+
+.diff-del {
+  color: #b91c1c;
+  background: #fef2f2;
+}
+
+.diff-ctx {
+  color: var(--text-dim);
+}
+
 /* 提示条 (notice) */
 
 .notice-row {
@@ -2426,12 +2580,15 @@ pre.code-block {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
   font-size: 12.5px;
   padding: 2px 0;
   color: var(--text-dim);
 }
 
 .subagent-tool-summary {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
