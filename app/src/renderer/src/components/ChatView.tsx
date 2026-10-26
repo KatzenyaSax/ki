@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -6,41 +6,17 @@ import type { FileChange, SessionMessage, ThinkingLevel, Usage } from "@ki/share
 import type { KiApp, Notice, ToolCardState } from "../state.js";
 import { activeProviderOf } from "../state.js";
 import { CodeBlock } from "./CodeBlock.js";
+import { ExecutionPanel } from "./ExecutionPanel.js";
 import { buildCommands, parseCommand } from "../commands.js";
 import { AppBar } from "./AppBar.js";
 import { Icon, type IconName } from "./Icon.js";
+import { STATUS_LABEL, StatusGlyph } from "./ToolStatus.js";
 import { closePopover, copyText, estimateCost, fmtDuration, fmtTokens } from "../utils.js";
 
 /**
  * 聊天主视图: 顶栏 (工作空间/路径) → 任务栏 (标题/状态/操作) → 消息流 → 输入区。
  * 所有状态仍由 state.ts 的事件 reducer 驱动; 这里只做展示与交互。
  */
-
-const STATUS_LABEL: Record<ToolCardState["status"], string> = {
-  queued: "排队中",
-  waiting_confirm: "等待确认",
-  running: "运行中",
-  done: "完成",
-  failed: "失败",
-  rejected: "已拒绝",
-};
-
-function StatusGlyph({ status }: { status: ToolCardState["status"] }) {
-  switch (status) {
-    case "running":
-      return <span className="spinner tiny" />;
-    case "queued":
-      return <Icon name="clock" size={14} className="st-queued" />;
-    case "waiting_confirm":
-      return <Icon name="help" size={14} className="st-wait" />;
-    case "done":
-      return <Icon name="check" size={14} className="st-done" />;
-    case "failed":
-      return <Icon name="x" size={14} className="st-fail" />;
-    case "rejected":
-      return <Icon name="ban" size={14} className="st-reject" />;
-  }
-}
 
 // ============ 文件变更 / Diff ============
 
@@ -182,7 +158,7 @@ function ToolCard({ card }: { card: ToolCardState }) {
     card.startedAt && card.endedAt ? fmtDuration(Math.max(0, card.endedAt - card.startedAt)) : null;
 
   return (
-    <div className={`tool-card ${card.status}`}>
+    <div className={`tool-card ${card.status}`} id={`tool-${card.id}`}>
       <button type="button" className="tool-card-head" onClick={() => setOpen(!open)} aria-expanded={open}>
         <span className="tool-status-icon">
           <StatusGlyph status={card.status} />
@@ -578,7 +554,17 @@ function TaskStatus({ state }: { state: KiApp["state"] }) {
   return null;
 }
 
-function TaskBar({ app, onDetails }: { app: KiApp; onDetails: () => void }) {
+function TaskBar({
+  app,
+  onDetails,
+  panelOpen,
+  onTogglePanel,
+}: {
+  app: KiApp;
+  onDetails: () => void;
+  panelOpen: boolean;
+  onTogglePanel: () => void;
+}) {
   const { state, deleteSession, compact, notify } = app;
   const title = state.sessionTitle || "新会话";
   const sessionFile = state.sessionFile;
@@ -603,6 +589,16 @@ function TaskBar({ app, onDetails }: { app: KiApp; onDetails: () => void }) {
         <TaskStatus state={state} />
       </div>
       <div className="task-actions">
+        <button
+          type="button"
+          className={`btn subtle small panel-toggle${panelOpen ? " active" : ""}`}
+          onClick={onTogglePanel}
+          aria-pressed={panelOpen}
+          title={panelOpen ? "收起执行面板" : "展开执行面板"}
+        >
+          <Icon name="panel" size={13} />
+          <span className="task-action-label">执行过程</span>
+        </button>
         <button type="button" className="btn subtle small" onClick={onDetails}>
           <Icon name="info" size={13} /> 查看详情
         </button>
@@ -1035,10 +1031,50 @@ function Composer({ app, onDetails }: { app: KiApp; onDetails: () => void }) {
 export function ChatView({ app }: { app: KiApp }) {
   const { state, setAutoApprove, dismissNotice, setWorkspaceTrust } = app;
   const listRef = useRef<HTMLDivElement>(null);
+  const chatMainRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
   const [showJump, setShowJump] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
+  const [panelDiff, setPanelDiff] = useState<FileChange | null>(null);
+  const [panelOpen, setPanelOpen] = useState(() => {
+    const saved = localStorage.getItem("ki.execPanel");
+    if (saved === "0") return false;
+    return window.innerWidth >= 1200;
+  });
   const streamingId = state.streamingId;
+
+  // 窄窗优先保障对话区; 用户可手动展开 (>=1200 才有入口)
+  useEffect(() => {
+    const onResize = () => {
+      if (window.innerWidth < 1200) setPanelOpen(false);
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  // 切会话: 关闭面板里的 Diff (属于旧会话)
+  useEffect(() => {
+    setPanelDiff(null);
+  }, [state.sessionFile]);
+
+  const togglePanel = useCallback(() => {
+    setPanelOpen((v) => {
+      const next = !v;
+      localStorage.setItem("ki.execPanel", next ? "1" : "0");
+      return next;
+    });
+  }, []);
+
+  // 侧栏拖宽 / 窗口变窄时, 对话区不足就自动收起面板 (右侧不能挤死正文)
+  useEffect(() => {
+    const el = chatMainRef.current;
+    if (!el || !panelOpen) return;
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth < 540) setPanelOpen(false);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [panelOpen]);
 
   // 只有用户在底部附近时才自动跟随; 正在读旧消息时不被拉回
   const handleScroll = () => {
@@ -1093,88 +1129,99 @@ export function ChatView({ app }: { app: KiApp }) {
   return (
     <main className="chat">
       <AppBar app={app} />
-      <TaskBar app={app} onDetails={() => setShowDetails(true)} />
+      <div className="chat-body">
+        <div className="chat-main" ref={chatMainRef}>
+          <TaskBar
+            app={app}
+            onDetails={() => setShowDetails(true)}
+            panelOpen={panelOpen}
+            onTogglePanel={togglePanel}
+          />
 
-      {kernelBanner}
+          {kernelBanner}
 
-      {state.autoApprove && (
-        <div className="auto-approve-bar">
-          <span className="banner-text">
-            <Icon name="spark" size={14} /> 自动允许已开启 — 但敏感操作（项目外/敏感文件/含外部内容）仍会询问
-          </span>
-          <button className="btn ghost small" onClick={() => setAutoApprove(false)}>
-            关闭
-          </button>
-        </div>
-      )}
+          {state.autoApprove && (
+            <div className="auto-approve-bar">
+              <span className="banner-text">
+                <Icon name="spark" size={14} /> 自动允许已开启 — 但敏感操作（项目外/敏感文件/含外部内容）仍会询问
+              </span>
+              <button className="btn ghost small" onClick={() => setAutoApprove(false)}>
+                关闭
+              </button>
+            </div>
+          )}
 
-      {!state.workspaceTrusted && (
-        <div className="trust-banner">
-          <span className="banner-text">
-            <Icon name="alert" size={14} /> 此工作空间未信任 — 项目配置（AGENTS.md）与项目技能未注入 AI，仅在界面展示
-          </span>
-          <button
-            className="btn ghost small"
-            onClick={() => setWorkspaceTrust(true)}
-            disabled={state.busy}
-            title={state.busy ? "任务运行中，结束后再修改信任状态" : undefined}
-          >
-            信任此项目
-          </button>
-        </div>
-      )}
+          {!state.workspaceTrusted && (
+            <div className="trust-banner">
+              <span className="banner-text">
+                <Icon name="alert" size={14} /> 此工作空间未信任 — 项目配置（AGENTS.md）与项目技能未注入 AI，仅在界面展示
+              </span>
+              <button
+                className="btn ghost small"
+                onClick={() => setWorkspaceTrust(true)}
+                disabled={state.busy}
+                title={state.busy ? "任务运行中，结束后再修改信任状态" : undefined}
+              >
+                信任此项目
+              </button>
+            </div>
+          )}
 
-      <div className="message-area">
-        <div className="message-list" ref={listRef} onScroll={handleScroll}>
-          <div className="message-stream">
-            {state.notices.map((n) => (
-              <NoticeRow key={n.id} n={n} onDismiss={dismissNotice} />
-            ))}
-            {state.messages.length === 0 && (
-              <div className="chat-empty">
-                <div className="chat-empty-icon">
-                  <Icon name="message" size={22} />
-                </div>
-                <div className="chat-empty-title">你好，我是 ki</div>
-                <p>我可以读取和修改这个项目里的文件。说说你想完成什么？</p>
+          <div className="message-area">
+            <div className="message-list" ref={listRef} onScroll={handleScroll}>
+              <div className="message-stream">
+                {state.notices.map((n) => (
+                  <NoticeRow key={n.id} n={n} onDismiss={dismissNotice} />
+                ))}
+                {state.messages.length === 0 && (
+                  <div className="chat-empty">
+                    <div className="chat-empty-icon">
+                      <Icon name="message" size={22} />
+                    </div>
+                    <div className="chat-empty-title">你好，我是 ki</div>
+                    <p>我可以读取和修改这个项目里的文件。说说你想完成什么？</p>
+                  </div>
+                )}
+                {state.messages.map((m) =>
+                  m.role === "user" ? (
+                    <UserMessage key={m.id} msg={m} />
+                  ) : (
+                    <AssistantMessage
+                      key={m.id}
+                      msg={m}
+                      streaming={m.id === streamingId}
+                      cards={state.cards}
+                      liveThinking={state.thinkingMap[m.id]}
+                    />
+                  ),
+                )}
               </div>
-            )}
-            {state.messages.map((m) =>
-              m.role === "user" ? (
-                <UserMessage key={m.id} msg={m} />
-              ) : (
-                <AssistantMessage
-                  key={m.id}
-                  msg={m}
-                  streaming={m.id === streamingId}
-                  cards={state.cards}
-                  liveThinking={state.thinkingMap[m.id]}
-                />
-              ),
+            </div>
+
+            {showJump && (
+              <button
+                type="button"
+                className="jump-bottom"
+                onClick={() => {
+                  const el = listRef.current;
+                  stickRef.current = true;
+                  setShowJump(false);
+                  if (el) el.scrollTop = el.scrollHeight;
+                }}
+              >
+                <Icon name="arrowDown" size={13} /> 回到最新
+              </button>
             )}
           </div>
+
+          <Composer app={app} onDetails={() => setShowDetails(true)} />
         </div>
-
-        {showJump && (
-          <button
-            type="button"
-            className="jump-bottom"
-            onClick={() => {
-              const el = listRef.current;
-              stickRef.current = true;
-              setShowJump(false);
-              if (el) el.scrollTop = el.scrollHeight;
-            }}
-          >
-            <Icon name="arrowDown" size={13} /> 回到最新
-          </button>
-        )}
+        {panelOpen && <ExecutionPanel app={app} onClose={togglePanel} onDiff={setPanelDiff} />}
       </div>
-
-      <Composer app={app} onDetails={() => setShowDetails(true)} />
       <ConfirmDialog app={app} />
       <InfoDialog app={app} />
       {showDetails && <SessionDetailsDialog app={app} onClose={() => setShowDetails(false)} />}
+      {panelDiff && <DiffDialog change={panelDiff} onClose={() => setPanelDiff(null)} />}
     </main>
   );
 }

@@ -28,7 +28,8 @@ export type IconName =
   | "file"
   | "info"
   | "ban"
-  | "cpu";
+  | "cpu"
+  | "panel";
 
 const paths: Record<IconName, ReactNode> = {
   plus: (
@@ -158,6 +159,12 @@ const paths: Record<IconName, ReactNode> = {
       <rect x="6" y="6" width="12" height="12" rx="2" />
       <rect x="9.5" y="9.5" width="5" height="5" rx="1" />
       <path d="M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2" />
+    </>
+  ),
+  panel: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M15 4v16" />
     </>
   ),
 };
