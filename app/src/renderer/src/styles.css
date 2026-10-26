@@ -2790,6 +2790,16 @@ pre.code-block {
   color: var(--yellow);
 }
 
+.exec-step-detail {
+  font-size: 9.5px;
+  line-height: 1.4;
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+}
+
 .exec-step-meta {
   display: flex;
   align-items: center;
@@ -2833,6 +2843,81 @@ pre.code-block {
 
 .exec-step.live .exec-step-summary {
   color: var(--text-faint);
+}
+
+/* 说明 / 结论 (模型自己写的文本, 不是内核生成的动作描述) */
+
+.exec-note-card {
+  margin: 2px 0 6px;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--accent-border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+}
+
+.exec-note-card.conclusion {
+  border-left-color: var(--border-strong);
+}
+
+.exec-note-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.exec-note-label {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--accent);
+}
+
+.exec-note-card.conclusion .exec-note-label {
+  color: var(--text-dim);
+}
+
+.exec-note-locate {
+  width: 20px;
+  height: 20px;
+}
+
+.exec-note-text {
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--text-dim);
+  white-space: pre-wrap;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+}
+
+.exec-think {
+  margin-top: 4px;
+}
+
+.exec-think summary {
+  cursor: pointer;
+  font-size: 9.5px;
+  color: var(--text-faint);
+  user-select: none;
+}
+
+.exec-think > div {
+  margin-top: 4px;
+  padding-top: 4px;
+  max-height: 180px;
+  overflow-y: auto;
+  border-top: 1px dashed var(--border);
+  font-size: 10px;
+  line-height: 1.6;
+  color: var(--text-dim);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .exec-empty {
@@ -2936,6 +3021,14 @@ pre.code-block {
 
 .tool-flash {
   box-shadow: 0 0 0 3px var(--accent-border);
+}
+
+.msg-row.tool-flash {
+  border-radius: var(--radius);
+}
+
+.msg-row {
+  transition: box-shadow 0.2s;
 }
 
 /* ============ 响应式 ============ */

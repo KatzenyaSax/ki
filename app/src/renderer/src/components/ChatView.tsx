@@ -273,7 +273,7 @@ function AssistantMessage({
   // 持久化 (msg.thinking) 优先; 流式期间用 live 增量 (done=false 时展开, 完成折叠)
   const thinking = liveThinking ? liveThinking : msg.thinking ? { text: msg.thinking, done: true } : null;
   return (
-    <div className="msg-row assistant">
+    <div className="msg-row assistant" id={`msg-${msg.id}`}>
       <div className="msg-avatar">ki</div>
       <div className="msg-content">
         {msg.interrupted && <div className="msg-interrupted-tag">已中断</div>}

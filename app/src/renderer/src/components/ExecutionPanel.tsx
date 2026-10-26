@@ -7,20 +7,36 @@ import { basename, fmtDuration } from "../utils.js";
 
 /**
  * 右侧执行面板 (S2): 只消费已有事件/会话数据, 不发明「计划步骤」。
- * - 执行过程: 工具调用顺序 + 真实状态/耗时 + 子步骤数
+ * - 说明 / 结论: 模型自己写过的可见文本 (真实意图来源); 可展开其思考依据
+ * - 执行步骤: 工具动作分类 + 真实参数 (路径/命令/查询) + 状态/耗时/变更
  * - 文件变更: edit/write 的 diff 元数据 (同一文件多次修改时显示最近一次)
  */
 
 interface Step {
+  kind: "step";
+  index: number;
   id: string;
   tool: string;
   summary: string;
+  action: string;
+  detail: string;
   status: ToolStatus;
   startedAt?: number;
   endedAt?: number;
   changes?: FileChange[];
   children: number;
 }
+
+interface Note {
+  kind: "note";
+  id: string;
+  label: "说明" | "结论";
+  text: string;
+  thinking?: string;
+  messageId: string;
+}
+
+type TimelineNode = Step | Note;
 
 interface FileRow {
   change: FileChange;
@@ -33,6 +49,89 @@ const sum = (changes?: FileChange[]): { added: number; removed: number } =>
     (acc, c) => ({ added: acc.added + c.added, removed: acc.removed + c.removed }),
     { added: 0, removed: 0 },
   );
+
+const str = (v: unknown): string => (typeof v === "string" ? v : v == null ? "" : String(v));
+
+/** 命令 → 用户能看懂的动作 (确定性分类; 不改写实际命令) */
+function classifyCommand(command: string): string {
+  const c = command.trim().toLowerCase();
+  if (!c) return "运行命令";
+  if (/\b(npm|pnpm|yarn|bun)\s+(run\s+)?test\b|\b(vitest|jest|pytest|go test|cargo test|dotnet test)\b/.test(c)) {
+    return "运行测试";
+  }
+  if (/\b(tsc|typecheck|type-check|mypy|pyright)\b/.test(c)) return "类型检查";
+  if (/\b(lint|eslint|prettier|stylelint|ruff|flake8)\b/.test(c)) return "代码检查";
+  if (
+    /\b(npm|pnpm|yarn|bun)\s+run\s+build\b|\b(vite|webpack|rollup|esbuild)\s+build\b|\bcargo build\b|\bgo build\b|\bmake\b/.test(
+      c,
+    )
+  ) {
+    return "构建项目";
+  }
+  if (/\b(npm|pnpm|yarn|bun)\s+run\s+(dev|start|serve)\b/.test(c)) return "启动服务";
+  if (/\b(npm|pnpm|yarn|bun)\s+(install|i|add)\b|\bpip\s+install\b|\bcargo add\b|\bgo get\b/.test(c)) {
+    return "安装依赖";
+  }
+  if (/^git\s+(status|diff|log|show|branch)\b/.test(c)) return "查看改动";
+  if (/^git\s+(commit|push|pull|merge|rebase|checkout|switch)\b/.test(c)) return "操作 Git";
+  if (/^(ls|dir|find|tree)\b/.test(c)) return "浏览项目";
+  if (/^(grep|rg|ag)\b/.test(c)) return "搜索代码";
+  if (/^(rm|mv|cp|mkdir|touch)\b/.test(c)) return "调整文件";
+  if (/^(cat|head|tail|less|more|wc)\b/.test(c)) return "查看文件";
+  if (/^(node|tsx|python|python3|deno)\b/.test(c)) return "运行脚本";
+  return "运行命令";
+}
+
+/** 工具 + 参数 → 动作标题 + 真实细节 (路径/命令/查询) */
+function describeStep(
+  tool: string,
+  params: unknown,
+  summary: string,
+  changes?: FileChange[],
+): { action: string; detail: string } {
+  const p = (params ?? {}) as Record<string, unknown>;
+  switch (tool) {
+    case "read":
+      return { action: "读取文件", detail: str(p.path) };
+    case "write":
+      return {
+        action: changes?.some((c) => c.created) ? "新建文件" : "修改文件",
+        detail: str(p.path),
+      };
+    case "edit":
+      return { action: "修改文件", detail: str(p.path) };
+    case "bash": {
+      const command = str(p.command);
+      return { action: classifyCommand(command), detail: command };
+    }
+    case "grep":
+      return { action: "搜索内容", detail: str(p.pattern) };
+    case "find":
+      return { action: "查找文件", detail: str(p.pattern) };
+    case "ls":
+      return { action: "浏览目录", detail: str(p.path) || "." };
+    case "web_fetch":
+      return { action: "阅读网页", detail: str(p.url) };
+    case "web_search":
+      return { action: "联网搜索", detail: str(p.query) };
+    case "subagent":
+      return { action: "派发子任务", detail: str(p.task) };
+    case "run_code": {
+      const first = str(p.code)
+        .split("\n")
+        .find((line) => line.trim())
+        ?.trim();
+      return { action: "运行代码", detail: first || "子进程执行" };
+    }
+    default: {
+      if (tool.startsWith("mcp__")) {
+        const parts = tool.split("__");
+        return { action: `调用 ${parts[1] ?? "MCP"}`, detail: parts.slice(2).join("__") || summary };
+      }
+      return { action: summary || "执行工具", detail: tool };
+    }
+  }
+}
 
 export function ExecutionPanel({
   app,
@@ -47,31 +146,62 @@ export function ExecutionPanel({
   const listRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
 
-  const steps = useMemo<Step[]>(() => {
-    const out: Step[] = [];
+  const timeline = useMemo<TimelineNode[]>(() => {
+    const out: TimelineNode[] = [];
+    let stepIndex = 0;
     for (const m of state.messages) {
       if (m.role !== "assistant") continue;
-      for (const tc of m.toolCalls) {
-        const card = state.cards[tc.id];
+      const thinking = m.thinking ?? state.thinkingMap[m.id]?.text;
+      if (m.toolCalls.length > 0) {
+        // 模型自己写的意图 (真实文本, 不是内核生成的 summary)
+        if (m.text.trim()) {
+          out.push({
+            kind: "note",
+            id: `note-${m.id}`,
+            label: "说明",
+            text: m.text,
+            thinking,
+            messageId: m.id,
+          });
+        }
+        for (const tc of m.toolCalls) {
+          stepIndex++;
+          const card = state.cards[tc.id];
+          const changes = card?.changes ?? tc.changes;
+          const { action, detail } = describeStep(tc.tool, tc.params, tc.summary, changes);
+          out.push({
+            kind: "step",
+            index: stepIndex,
+            id: tc.id,
+            tool: tc.tool,
+            summary: tc.summary,
+            action,
+            detail,
+            status: card?.status ?? tc.status,
+            startedAt: card?.startedAt,
+            endedAt: card?.endedAt,
+            changes,
+            children: card?.sub?.tools.length ?? card?.code?.tools.length ?? 0,
+          });
+        }
+      } else if (m.text.trim()) {
         out.push({
-          id: tc.id,
-          tool: tc.tool,
-          summary: tc.summary,
-          status: card?.status ?? tc.status,
-          startedAt: card?.startedAt,
-          endedAt: card?.endedAt,
-          changes: card?.changes ?? tc.changes,
-          children: card?.sub?.tools.length ?? card?.code?.tools.length ?? 0,
+          kind: "note",
+          id: `note-${m.id}`,
+          label: "结论",
+          text: m.text,
+          messageId: m.id,
         });
       }
     }
     return out;
-  }, [state.messages, state.cards]);
+  }, [state.messages, state.cards, state.thinkingMap]);
 
   const files = useMemo<FileRow[]>(() => {
     const map = new Map<string, FileRow>();
-    for (const step of steps) {
-      for (const change of step.changes ?? []) {
+    for (const node of timeline) {
+      if (node.kind !== "step") continue;
+      for (const change of node.changes ?? []) {
         const prev = map.get(change.path);
         map.set(change.path, {
           change, // 按时间顺序覆盖 → 保留最近一次
@@ -81,13 +211,15 @@ export function ExecutionPanel({
       }
     }
     return [...map.values()].sort((a, b) => a.change.path.localeCompare(b.change.path));
-  }, [steps]);
+  }, [timeline]);
+
+  const stepCount = useMemo(() => timeline.filter((n) => n.kind === "step").length, [timeline]);
 
   useEffect(() => {
     const el = listRef.current;
     if (!el) return;
     if (stickRef.current) el.scrollTop = el.scrollHeight;
-  }, [steps.length, state.cards, state.busy, state.agentPhase]);
+  }, [timeline.length, state.cards, state.busy, state.agentPhase]);
 
   // 打开面板 / 切换会话: 回到最新
   useEffect(() => {
@@ -96,13 +228,15 @@ export function ExecutionPanel({
     if (el) requestAnimationFrame(() => (el.scrollTop = el.scrollHeight));
   }, [state.sessionFile]);
 
-  const focusTool = (id: string) => {
-    const el = document.getElementById(`tool-${id}`);
+  const flash = (el: HTMLElement | null) => {
     if (!el) return;
     el.scrollIntoView({ block: "center", behavior: "smooth" });
     el.classList.add("tool-flash");
     window.setTimeout(() => el.classList.remove("tool-flash"), 1200);
   };
+
+  const focusTool = (id: string) => flash(document.getElementById(`tool-${id}`));
+  const focusMessage = (id: string) => flash(document.getElementById(`msg-${id}`));
 
   const phaseLabel =
     state.agentPhase === "thinking"
@@ -121,7 +255,7 @@ export function ExecutionPanel({
         <div className="exec-title">
           <Icon name="terminal" size={14} />
           执行过程
-          {steps.length > 0 && <span className="exec-count">{steps.length}</span>}
+          {stepCount > 0 && <span className="exec-count">{stepCount}</span>}
         </div>
         <button type="button" className="icon-btn" onClick={onClose} title="收起执行面板" aria-label="收起执行面板">
           <Icon name="chevronRight" size={15} />
@@ -137,7 +271,7 @@ export function ExecutionPanel({
           stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
         }}
       >
-        {steps.length === 0 && (
+        {timeline.length === 0 && (
           <div className="exec-empty">
             {state.busy
               ? "AI 正在处理，暂时还没有工具调用。"
@@ -145,37 +279,73 @@ export function ExecutionPanel({
           </div>
         )}
 
-        {steps.length > 0 && (
+        {timeline.length > 0 && (
           <div className="exec-steps">
-            {steps.map((s, i) => {
-              const { added, removed } = sum(s.changes);
-              const duration = s.startedAt && s.endedAt ? fmtDuration(s.endedAt - s.startedAt) : null;
+            {timeline.map((node) => {
+              if (node.kind === "note") {
+                return (
+                  <div key={node.id} className={`exec-note-card${node.label === "结论" ? " conclusion" : ""}`}>
+                    <div className="exec-note-head">
+                      <span className="exec-note-label">{node.label}</span>
+                      <button
+                        type="button"
+                        className="icon-btn exec-note-locate"
+                        title="定位到对话中的这条消息"
+                        aria-label="定位到对话中的这条消息"
+                        onClick={() => focusMessage(node.messageId)}
+                      >
+                        <Icon name="message" size={12} />
+                      </button>
+                    </div>
+                    {node.text.trim() && (
+                      <p className="exec-note-text" title={node.text}>
+                        {node.text}
+                      </p>
+                    )}
+                    {node.thinking?.trim() && (
+                      <details className="exec-think">
+                        <summary>思考依据</summary>
+                        <div>{node.thinking}</div>
+                      </details>
+                    )}
+                  </div>
+                );
+              }
+
+              const { added, removed } = sum(node.changes);
               return (
                 <button
                   type="button"
-                  key={s.id}
-                  className={`exec-step ${s.status}`}
-                  onClick={() => focusTool(s.id)}
-                  title="定位到对话中的工具卡片"
+                  key={node.id}
+                  className={`exec-step ${node.status}`}
+                  onClick={() => focusTool(node.id)}
+                  title={`${node.summary}\n点击定位到对话中的工具卡片`}
                 >
-                  <span className="exec-index">{i + 1}</span>
+                  <span className="exec-index">{node.index}</span>
                   <span className="exec-step-status">
-                    <StatusGlyph status={s.status} size={13} />
+                    <StatusGlyph status={node.status} size={13} />
                   </span>
                   <span className="exec-step-body">
-                    <span className="exec-step-summary">{s.summary}</span>
+                    <span className="exec-step-summary">{node.action}</span>
+                    {node.detail && (
+                      <span className="exec-step-detail" title={node.detail}>
+                        {node.detail}
+                      </span>
+                    )}
                     <span className="exec-step-meta">
-                      <span className="exec-tool">{s.tool}</span>
-                      {duration && <span>· {duration}</span>}
-                      {s.children > 0 && <span>· {s.children} 子步骤</span>}
+                      <span className="exec-tool">{node.tool}</span>
+                      {node.startedAt && node.endedAt && (
+                        <span>· {fmtDuration(node.endedAt - node.startedAt)}</span>
+                      )}
+                      {node.children > 0 && <span>· {node.children} 子步骤</span>}
                       {(added > 0 || removed > 0) && (
                         <span className="exec-step-diff">
                           {added > 0 && <span className="change-add">+{added}</span>}
                           {removed > 0 && <span className="change-del">-{removed}</span>}
                         </span>
                       )}
-                      {s.status === "waiting_confirm" && <span className="exec-waiting">等待确认</span>}
-                      {s.status === "failed" && <span className="exec-failed">失败</span>}
+                      {node.status === "waiting_confirm" && <span className="exec-waiting">等待确认</span>}
+                      {node.status === "failed" && <span className="exec-failed">失败</span>}
                     </span>
                   </span>
                 </button>
