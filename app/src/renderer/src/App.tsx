@@ -44,6 +44,26 @@ export function App() {
     window.addEventListener("mouseup", onUp);
   };
 
+  // 全局弹层: 点击外部 / Esc 关闭原生 <details data-popover> 菜单
+  useEffect(() => {
+    const onPointerDown = (e: PointerEvent) => {
+      document.querySelectorAll("details[data-popover][open]").forEach((d) => {
+        if (!d.contains(e.target as Node)) d.removeAttribute("open");
+      });
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        document.querySelectorAll("details[data-popover][open]").forEach((d) => d.removeAttribute("open"));
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, []);
+
   // 双击分割线恢复默认宽度
   useEffect(() => {
     const onDbl = () => {

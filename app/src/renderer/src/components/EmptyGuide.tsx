@@ -1,53 +1,38 @@
 import type { KiApp } from "../state.js";
+import { AppBar } from "./AppBar.js";
+import { Icon } from "./Icon.js";
 
 /**
- * 无会话引导页: 侧边栏没有任何会话时显示, 替代交互区。
- * 引导用户: 创建新的工作空间 / 在工作空间下新建会话。
+ * 无会话引导页: 当前工作空间还没有任何会话时显示。
+ * 只提供真实可用的两个动作 (新建任务 / 打开文件夹), 不伪造入口。
  */
-
 export function EmptyGuide({ app }: { app: KiApp }) {
   const { state, createWorkspace, newSessionIn } = app;
 
   return (
     <main className="chat">
-      <header className="chat-header">
-        <span className="chat-title">ki</span>
-        <span className="chat-workspace" title={state.workspace ?? ""}>
-          {state.workspace}
-        </span>
-      </header>
+      <AppBar app={app} />
       <div className="empty-guide">
-        <div className="empty-guide-icon">🗂️</div>
-        <h2>这里还没有会话</h2>
-        <p>
-          当前工作空间还没有任何会话。
-          <br />
-          在左侧侧边栏可以：
-        </p>
-        <div className="empty-guide-steps">
-          <div className="empty-guide-step">
-            <span className="empty-guide-badge">1</span>
-            <span>
-              点击顶部 <b>＋ 创建新的工作空间</b>，选择一个目录作为新的工作空间
-            </span>
-          </div>
-          <div className="empty-guide-step">
-            <span className="empty-guide-badge">2</span>
-            <span>
-              或点击某个工作空间右侧的 <b>＋</b>，在该工作空间下开启一个新会话
-            </span>
-          </div>
+        <div className="empty-guide-icon">
+          <Icon name="message" size={26} />
         </div>
+        <h2>开始第一个任务</h2>
+        <p>
+          当前工作空间还没有会话。
+          <br />
+          描述你想让 ki 完成的事情，它会读文件、执行命令，并在改动前先问你。
+        </p>
         <div className="empty-guide-actions">
-          <button className="btn primary big" onClick={() => void createWorkspace()}>
-            ＋ 创建新的工作空间
-          </button>
           {state.workspace && (
-            <button className="btn ghost" onClick={() => newSessionIn(state.workspace!)}>
-              在当前工作空间新建会话
+            <button className="btn primary big" onClick={() => newSessionIn(state.workspace!)}>
+              <Icon name="plus" size={16} /> 新建任务
             </button>
           )}
+          <button className="btn ghost" onClick={() => void createWorkspace()}>
+            <Icon name="folder" size={15} /> 打开其他文件夹
+          </button>
         </div>
+        <p className="empty-guide-hint">在左侧可以切换工作空间，或搜索历史会话</p>
       </div>
     </main>
   );

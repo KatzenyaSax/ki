@@ -141,8 +141,8 @@ async function main() {
   const cdp = await launchApp();
   try {
     // 打开设置
-    await cdp.waitFor(`!!document.querySelector('.sidebar-footer .btn')`, 20000, "侧边栏加载");
-    await cdp.eval(`document.querySelector('.sidebar-footer .btn').click()`);
+    await cdp.waitFor(`!!document.querySelector('.sidebar-footer .footer-item')`, 20000, "侧边栏加载");
+    await cdp.eval(`document.querySelector('.sidebar-footer .footer-item').click()`);
     await cdp.waitFor(`!!document.querySelector('.settings-body')`, 10000, "设置页打开");
     const hasSection = await cdp.eval(`document.querySelector('.settings-body')?.textContent.includes('MCP 服务器') ?? false`);
     check("设置页显示 MCP 区块", hasSection === true);

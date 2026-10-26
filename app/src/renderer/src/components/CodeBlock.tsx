@@ -15,7 +15,7 @@ export const CodeBlock = memo(function CodeBlock({ code, lang }: { code: string;
   useEffect(() => {
     let cancelled = false;
     if (html !== undefined) return;
-    void codeToHtml(code, { lang: lang || "text", theme: "github-dark" })
+    void codeToHtml(code, { lang: lang || "text", theme: "github-light" })
       .then((h) => {
         if (cancelled) return;
         cache.set(key, h);

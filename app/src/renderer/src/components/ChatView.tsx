@@ -1,43 +1,72 @@
 import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { SessionMessage, ToolName } from "@ki/shared";
+import type { SessionMessage, ThinkingLevel, Usage } from "@ki/shared";
 import type { KiApp, Notice, ToolCardState } from "../state.js";
+import { activeProviderOf } from "../state.js";
 import { CodeBlock } from "./CodeBlock.js";
 import { buildCommands, parseCommand } from "../commands.js";
+import { AppBar } from "./AppBar.js";
+import { Icon, type IconName } from "./Icon.js";
+import { closePopover, copyText, estimateCost, fmtDuration, fmtTokens } from "../utils.js";
 
 /**
- * 聊天主视图 (R6-1 布局中部):
- * 状态条/横幅 → 消息流 (用户气泡 / AI markdown / 工具卡片 / 压缩提示) → 输入框
- * 确认弹窗 (R4-1) 与自动允许状态条 (R4-2)。
+ * 聊天主视图: 顶栏 (工作空间/路径) → 任务栏 (标题/状态/操作) → 消息流 → 输入区。
+ * 所有状态仍由 state.ts 的事件 reducer 驱动; 这里只做展示与交互。
  */
 
-const STATUS_ICON: Record<ToolCardState["status"], string> = {
-  queued: "⏳",
-  waiting_confirm: "❓",
-  running: "⚙️",
-  done: "✅",
-  failed: "❌",
-  rejected: "🚫",
+const STATUS_LABEL: Record<ToolCardState["status"], string> = {
+  queued: "排队中",
+  waiting_confirm: "等待确认",
+  running: "运行中",
+  done: "完成",
+  failed: "失败",
+  rejected: "已拒绝",
 };
 
-// ============ 工具卡片 (R6-2) ============
+function StatusGlyph({ status }: { status: ToolCardState["status"] }) {
+  switch (status) {
+    case "running":
+      return <span className="spinner tiny" />;
+    case "queued":
+      return <Icon name="clock" size={14} className="st-queued" />;
+    case "waiting_confirm":
+      return <Icon name="help" size={14} className="st-wait" />;
+    case "done":
+      return <Icon name="check" size={14} className="st-done" />;
+    case "failed":
+      return <Icon name="x" size={14} className="st-fail" />;
+    case "rejected":
+      return <Icon name="ban" size={14} className="st-reject" />;
+  }
+}
+
+// ============ 工具卡片 ============
 
 function ToolCard({ card }: { card: ToolCardState }) {
   const [open, setOpen] = useState(false);
   const isSubagent = card.tool === "subagent";
   const isRunCode = card.tool === "run_code";
+  // 失败节点默认展开, 错误细节不用二次点击
+  useEffect(() => {
+    if (card.status === "failed") setOpen(true);
+  }, [card.status]);
+
+  const duration =
+    card.startedAt && card.endedAt ? fmtDuration(Math.max(0, card.endedAt - card.startedAt)) : null;
+
   return (
     <div className={`tool-card ${card.status}`}>
-      <div className="tool-card-head" onClick={() => setOpen(!open)}>
-        <span className="tool-status-icon">{STATUS_ICON[card.status]}</span>
+      <button type="button" className="tool-card-head" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <span className="tool-status-icon">
+          <StatusGlyph status={card.status} />
+        </span>
+        <span className="tool-name">{card.tool}</span>
         <span className="tool-summary">{card.summary}</span>
-        {isSubagent && card.sub && card.sub.phase === "running" && <span className="subagent-live">子代理执行中…</span>}
-        <span className="tool-expand">{open ? "▾" : "▸"}</span>
-      </div>
-      {card.status === "waiting_confirm" && (
-        <div className="tool-card-waiting">等待你的确认…</div>
-      )}
+        {duration && <span className="tool-duration">{duration}</span>}
+        <Icon name="chevronDown" size={13} className={`tool-expand${open ? " open" : ""}`} />
+      </button>
+      {card.status === "waiting_confirm" && <div className="tool-card-waiting">等待你的确认…</div>}
       {open && (
         <div className="tool-card-body">
           {isSubagent && card.sub && (
@@ -47,7 +76,9 @@ function ToolCard({ card }: { card: ToolCardState }) {
                 {card.sub.tools.length === 0 && <div className="subagent-empty">（尚未执行工具）</div>}
                 {card.sub.tools.map((t) => (
                   <div className="subagent-tool-row" key={t.id}>
-                    <span className="tool-status-icon">{STATUS_ICON[t.status]}</span>
+                    <span className="tool-status-icon">
+                      <StatusGlyph status={t.status} />
+                    </span>
                     <span className="subagent-tool-summary">{t.summary}</span>
                   </div>
                 ))}
@@ -70,7 +101,9 @@ function ToolCard({ card }: { card: ToolCardState }) {
                   <div className="subagent-timeline">
                     {card.code.tools.map((t) => (
                       <div className="subagent-tool-row" key={t.id}>
-                        <span className="tool-status-icon">{STATUS_ICON[t.status]}</span>
+                        <span className="tool-status-icon">
+                          <StatusGlyph status={t.status} />
+                        </span>
                         <span className="subagent-tool-summary">{t.summary}</span>
                         <span className="info-badge">codemode</span>
                       </div>
@@ -89,12 +122,14 @@ function ToolCard({ card }: { card: ToolCardState }) {
           {card.result && (
             <>
               <div className="tool-card-label">
-                {isSubagent ? "结论" : "输出"}{card.result.truncated ? "（已截断）" : ""}
+                {isSubagent ? "结论" : "输出"}
+                {card.result.truncated ? "（已截断）" : ""}
               </div>
               <pre className="tool-card-pre">{card.result.content}</pre>
             </>
           )}
           {card.error && <div className="tool-card-error">{card.error}</div>}
+          {!card.result && !card.error && <div className="tool-card-label">{STATUS_LABEL[card.status]}</div>}
         </div>
       )}
     </div>
@@ -111,9 +146,19 @@ function UserMessage({ msg }: { msg: SessionMessage }) {
   );
 }
 
-function AssistantMessage({ msg, streaming, cards, liveThinking }: { msg: SessionMessage; streaming: boolean; cards: Record<string, ToolCardState>; liveThinking?: { text: string; done: boolean } }) {
+function AssistantMessage({
+  msg,
+  streaming,
+  cards,
+  liveThinking,
+}: {
+  msg: SessionMessage;
+  streaming: boolean;
+  cards: Record<string, ToolCardState>;
+  liveThinking?: { text: string; done: boolean };
+}) {
   if (msg.role !== "assistant") return null;
-  // 持久化 (msg.thinking/msg.plan) 优先; 流式期间的用 live 增量 (done=false 时展开, 完成折叠)
+  // 持久化 (msg.thinking) 优先; 流式期间用 live 增量 (done=false 时展开, 完成折叠)
   const thinking = liveThinking ? liveThinking : msg.thinking ? { text: msg.thinking, done: true } : null;
   return (
     <div className="msg-row assistant">
@@ -123,7 +168,8 @@ function AssistantMessage({ msg, streaming, cards, liveThinking }: { msg: Sessio
         {thinking ? (
           <details className="thinking-block" open={!thinking.done}>
             <summary>
-              🧠 思考过程{!thinking.done ? "（生成中…）" : ""}
+              <Icon name="spark" size={13} />
+              思考过程{!thinking.done ? "（生成中…）" : ""}
             </summary>
             <div className="thinking-content">{thinking.text}</div>
           </details>
@@ -162,12 +208,20 @@ function AssistantMessage({ msg, streaming, cards, liveThinking }: { msg: Sessio
   );
 }
 
+const NOTICE_ICON: Record<Notice["kind"], IconName> = {
+  info: "info",
+  warn: "alert",
+  error: "x",
+  compaction: "refresh",
+};
+
 function NoticeRow({ n, onDismiss }: { n: Notice; onDismiss: (id: string) => void }) {
   return (
     <div className={`notice-row ${n.kind}`}>
-      <span>{n.text}</span>
-      <button className="notice-dismiss" onClick={() => onDismiss(n.id)}>
-        ✕
+      <Icon name={NOTICE_ICON[n.kind]} size={14} className="notice-icon" />
+      <span className="notice-text">{n.text}</span>
+      <button type="button" className="notice-dismiss" onClick={() => onDismiss(n.id)} aria-label="关闭提示">
+        <Icon name="x" size={12} />
       </button>
     </div>
   );
@@ -191,20 +245,20 @@ function ConfirmDialog({ app }: { app: KiApp }) {
   const code = pending.tool === "run_code" ? String((pending.params as { code?: unknown })?.code ?? "") : null;
   return (
     <div className="dialog-backdrop">
-      <div className={`dialog${pending.sensitive ? " sensitive" : ""}`}>
-        <div className="dialog-title">
-          需要你的确认{pending.sensitive ? "（敏感操作）" : ""}{fromCodemode ? "（来自 codemode）" : ""}
+      <div className={`dialog${pending.sensitive ? " sensitive" : ""}`} role="dialog" aria-modal="true">
+        <div className="dialog-head">
+          <div className="dialog-title">
+            <Icon name={pending.sensitive ? "alert" : "help"} size={16} className="dialog-title-icon" />
+            需要你的确认{pending.sensitive ? "（敏感操作）" : ""}
+            {fromCodemode ? "（来自 codemode）" : ""}
+          </div>
         </div>
         <div className="dialog-body">
           <p className="dialog-summary">AI 想要{pending.summary}</p>
-          {fromCodemode && (
-            <p className="settings-hint">该操作由 run_code 中的代码发起，中间结果不进入对话。</p>
-          )}
+          {fromCodemode && <p className="settings-hint">该操作由 run_code 中的代码发起，中间结果不进入对话。</p>}
           {code !== null && (
             <>
-              <div className="dialog-warning">
-                ⚠ 这段代码将在子进程中执行，可以访问文件系统；请确认它只做你允许的事
-              </div>
+              <div className="dialog-warning">⚠ 这段代码将在子进程中执行，可以访问文件系统；请确认它只做你允许的事</div>
               <pre className="tool-card-pre dialog-code">{code}</pre>
             </>
           )}
@@ -249,40 +303,10 @@ function ConfirmDialog({ app }: { app: KiApp }) {
   );
 }
 
-// ============ agent 状态提示条 (交互区与输入框之间) ============
-
-const PHASE_LABEL: Record<string, string> = {
-  thinking: "正在思考",
-  output: "正在输出",
-  tool: "正在执行工具",
-  done: "输出完成",
-  error: "出错",
-};
-
-function AgentStatusBar({ state }: { state: { agentPhase: string; toolLabel: string } }) {
-  const label = PHASE_LABEL[state.agentPhase];
-  if (!label) return null; // idle 不显示
-  const spinning = state.agentPhase !== "done" && state.agentPhase !== "error";
-  return (
-    <div className={`agent-status${state.agentPhase === "error" ? " error" : ""}`}>
-      {spinning ? (
-        <span className="spinner" />
-      ) : (
-        <span className="status-ok">{state.agentPhase === "error" ? "⚠" : "✓"}</span>
-      )}
-      <span>
-        {label}
-        {state.agentPhase === "tool" && state.toolLabel ? `：${state.toolLabel}` : ""}
-        {state.agentPhase === "done" || state.agentPhase === "error" ? "" : "…"}
-      </span>
-    </div>
-  );
-}
-
-// ============ 信息面板 (技能/命令列表, v2-③④) ============
+// ============ 信息面板 (技能/命令/模型, v2-③④) ============
 
 function InfoDialog({ app }: { app: KiApp }) {
-  const { state, openPanel, setActiveProvider } = app;
+  const { state, openPanel, setActiveProvider, toggleSettings } = app;
   const panel = state.infoPanel;
   if (!panel) return null;
   const isSkills = panel === "skills";
@@ -293,15 +317,21 @@ function InfoDialog({ app }: { app: KiApp }) {
   const title = isSkills ? "已加载技能" : isProviders ? "选择模型配置" : "命令列表";
   return (
     <div className="dialog-backdrop" onClick={() => openPanel(null)}>
-      <div className="dialog" onClick={(e) => e.stopPropagation()}>
-        <div className="dialog-title">{title}</div>
+      <div className="dialog" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+        <div className="dialog-head">
+          <div className="dialog-title">{title}</div>
+          <button type="button" className="icon-btn" onClick={() => openPanel(null)} aria-label="关闭">
+            <Icon name="x" size={15} />
+          </button>
+        </div>
         <div className="dialog-body info-list">
           {isProviders ? (
             providers.length === 0 ? (
               <p className="dialog-summary">（暂无配置）在设置中添加模型配置。</p>
             ) : (
               providers.map((p) => (
-                <div
+                <button
+                  type="button"
                   key={p.id}
                   className={`info-row provider-pick${p.id === activeId ? " active" : ""}`}
                   onClick={() => {
@@ -317,7 +347,7 @@ function InfoDialog({ app }: { app: KiApp }) {
                     {p.model ?? "(默认模型)"}
                     {p.baseUrl ? ` · ${p.baseUrl}` : " · 官方"}
                   </div>
-                </div>
+                </button>
               ))
             )
           ) : isSkills ? (
@@ -346,7 +376,272 @@ function InfoDialog({ app }: { app: KiApp }) {
           )}
         </div>
         <div className="dialog-actions">
+          {isProviders && (
+            <button
+              className="btn ghost"
+              onClick={() => {
+                openPanel(null);
+                toggleSettings(true);
+              }}
+            >
+              打开设置
+            </button>
+          )}
           <button className="btn primary" onClick={() => openPanel(null)}>
+            关闭
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ============ 任务栏 ============
+
+function TaskStatus({ state }: { state: KiApp["state"] }) {
+  if (state.busy) {
+    const label =
+      state.agentPhase === "tool"
+        ? "执行工具中"
+        : state.agentPhase === "thinking"
+          ? "思考中"
+          : state.agentPhase === "output"
+            ? "输出中"
+            : "运行中";
+    return (
+      <span className="task-status running">
+        <span className="spinner tiny" />
+        {label}
+      </span>
+    );
+  }
+  if (state.lastOutcome === "done") {
+    return (
+      <span className="task-status ok">
+        <Icon name="check" size={12} />
+        本轮完成
+      </span>
+    );
+  }
+  if (state.lastOutcome === "interrupted") {
+    return (
+      <span className="task-status warn">
+        <Icon name="ban" size={12} />
+        已中断
+      </span>
+    );
+  }
+  if (state.lastOutcome === "error") {
+    return (
+      <span className="task-status error">
+        <Icon name="alert" size={12} />
+        本轮出错
+      </span>
+    );
+  }
+  return null;
+}
+
+function TaskBar({ app, onDetails }: { app: KiApp; onDetails: () => void }) {
+  const { state, deleteSession, compact, notify } = app;
+  const title = state.sessionTitle || "新会话";
+  const sessionFile = state.sessionFile;
+
+  const copySession = async () => {
+    if (!sessionFile) return;
+    const ok = await copyText(sessionFile);
+    notify(ok ? "已复制会话文件路径" : "复制失败");
+  };
+
+  const remove = () => {
+    if (!sessionFile) return;
+    if (window.confirm(`删除会话「${title}」？此操作不可撤销。`)) deleteSession(sessionFile);
+  };
+
+  return (
+    <div className="task-bar">
+      <div className="task-title-row">
+        <h1 className="task-title" title={title}>
+          {title}
+        </h1>
+        <TaskStatus state={state} />
+      </div>
+      <div className="task-actions">
+        <button type="button" className="btn subtle small" onClick={onDetails}>
+          <Icon name="info" size={13} /> 查看详情
+        </button>
+        <details className="chip-menu" data-popover>
+          <summary className="icon-btn" title="会话操作" aria-label="会话操作">
+            <Icon name="more" size={16} />
+          </summary>
+          <div className="menu-pop down right">
+            <button
+              type="button"
+              className="menu-item"
+              disabled={state.busy}
+              onClick={(e) => {
+                closePopover(e.currentTarget);
+                compact();
+              }}
+            >
+              <Icon name="refresh" size={14} /> 压缩上下文
+            </button>
+            <button
+              type="button"
+              className="menu-item"
+              disabled={!sessionFile}
+              onClick={(e) => {
+                closePopover(e.currentTarget);
+                void copySession();
+              }}
+            >
+              <Icon name="copy" size={14} /> 复制会话文件路径
+            </button>
+            <div className="menu-sep" />
+            <button
+              type="button"
+              className="menu-item danger"
+              disabled={!sessionFile || state.busy}
+              onClick={(e) => {
+                closePopover(e.currentTarget);
+                remove();
+              }}
+            >
+              <Icon name="trash" size={14} /> 删除此会话
+            </button>
+          </div>
+        </details>
+      </div>
+    </div>
+  );
+}
+
+// ============ 会话详情 ============
+
+const THINKING_LABEL: Record<ThinkingLevel, string> = {
+  off: "关闭",
+  minimal: "极低",
+  low: "低",
+  medium: "中",
+  high: "高",
+  xhigh: "极高",
+  max: "最高",
+};
+
+function UsageStats({ u, model }: { u: Usage | null; model: string }) {
+  if (!u) return <div className="details-empty">暂无数据</div>;
+  const cost = estimateCost(model, u);
+  return (
+    <div className="usage-grid">
+      <span className="k">输入</span>
+      <span>{fmtTokens(u.inputTokens)}</span>
+      <span className="k">输出</span>
+      <span>{fmtTokens(u.outputTokens)}</span>
+      <span className="k">缓存读</span>
+      <span>{fmtTokens(u.cacheRead ?? 0)}</span>
+      <span className="k">缓存写</span>
+      <span>{fmtTokens(u.cacheWrite ?? 0)}</span>
+      <span className="k">费用</span>
+      <span>{cost === null ? "—" : `≈$${cost.toFixed(4)}`}</span>
+    </div>
+  );
+}
+
+function SessionDetailsDialog({ app, onClose }: { app: KiApp; onClose: () => void }) {
+  const { state, notify } = app;
+  const [copied, setCopied] = useState<string | null>(null);
+  const provider = activeProviderOf(state.settings);
+  const model = provider?.model ?? state.model;
+  const ctxPct =
+    state.contextWindow > 0 && state.lastInput > 0
+      ? Math.min(100, (state.lastInput / state.contextWindow) * 100)
+      : null;
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const copy = async (text: string | null, label: string) => {
+    if (!text) return;
+    const ok = await copyText(text);
+    if (ok) {
+      setCopied(label);
+      setTimeout(() => setCopied(null), 1500);
+    } else {
+      notify("复制失败");
+    }
+  };
+
+  return (
+    <div className="dialog-backdrop" onClick={onClose}>
+      <div className="dialog details-dialog" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+        <div className="dialog-head">
+          <div className="dialog-title">会话详情</div>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭">
+            <Icon name="x" size={15} />
+          </button>
+        </div>
+
+        <div className="details-grid">
+          <span className="details-label">模型</span>
+          <span className="details-value">
+            {provider?.name ?? "—"} · <code>{model || "—"}</code>
+          </span>
+          <span className="details-label">思考级别</span>
+          <span className="details-value">{THINKING_LABEL[state.thinking] ?? state.thinking}</span>
+          <span className="details-label">上下文</span>
+          <span className="details-value">
+            {ctxPct === null ? "—" : `${ctxPct.toFixed(1)}% · ${fmtTokens(state.lastInput)} / ${fmtTokens(state.contextWindow)}`}
+            {ctxPct !== null && (
+              <div className="ctx-bar">
+                <div className={ctxPct >= 85 ? "red" : ctxPct >= 60 ? "yellow" : ""} style={{ width: `${ctxPct}%` }} />
+              </div>
+            )}
+          </span>
+          <span className="details-label">工作区</span>
+          <span className="details-value">
+            <code>{state.workspace ?? "—"}</code>
+            {state.workspace && (
+              <button type="button" className="link-btn" onClick={() => void copy(state.workspace, "工作区路径")}>
+                {copied === "工作区路径" ? "已复制" : "复制"}
+              </button>
+            )}
+          </span>
+          <span className="details-label">会话文件</span>
+          <span className="details-value">
+            <code>{state.sessionFile ?? "—"}</code>
+            {state.sessionFile && (
+              <button type="button" className="link-btn" onClick={() => void copy(state.sessionFile, "会话文件路径")}>
+                {copied === "会话文件路径" ? "已复制" : "复制"}
+              </button>
+            )}
+          </span>
+          <span className="details-label">项目配置</span>
+          <span className="details-value">
+            {state.workspaceTrusted ? "已信任（AGENTS.md / 项目技能已注入）" : "未信任（仅在界面展示，不注入 AI）"}
+          </span>
+          <span className="details-label">自动允许</span>
+          <span className="details-value">{state.autoApprove ? "已开启（敏感操作仍会询问）" : "关闭"}</span>
+        </div>
+
+        <div className="usage-cards">
+          <div className="usage-card">
+            <div className="usage-title">本次会话累计</div>
+            <UsageStats u={state.usage} model={model} />
+          </div>
+          <div className="usage-card">
+            <div className="usage-title">本轮（最近一次）</div>
+            <UsageStats u={state.turnUsage} model={model} />
+          </div>
+        </div>
+        <p className="details-note">Token 为内核上报真实用量；费用按内置 Anthropic 档位估算，自定义模型不显示金额。</p>
+
+        <div className="dialog-actions">
+          <button className="btn primary" onClick={onClose}>
             关闭
           </button>
         </div>
@@ -357,7 +652,7 @@ function InfoDialog({ app }: { app: KiApp }) {
 
 // ============ 输入框 ============
 
-const THINKING_OPTIONS: { level: "off" | "low" | "medium" | "high" | "max"; label: string }[] = [
+const THINKING_OPTIONS: { level: ThinkingLevel; label: string }[] = [
   { level: "off", label: "关闭" },
   { level: "low", label: "低" },
   { level: "medium", label: "中" },
@@ -365,28 +660,8 @@ const THINKING_OPTIONS: { level: "off" | "low" | "medium" | "high" | "max"; labe
   { level: "max", label: "最高" },
 ];
 
-/** pi 风格数字: 183k / 268k / 60M */
-function fmtTokens(n: number): string {
-  if (n < 1000) return String(n);
-  if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k`;
-  return `${(n / 1_000_000).toFixed(1)}M`;
-}
-
-/** 粗略成本估算 (每百万 token USD; 按模型档位取价) */
-const PRICING: Record<string, { in: number; out: number; read: number; write: number }> = {
-  opus: { in: 15, out: 75, read: 1.5, write: 18.75 },
-  sonnet: { in: 3, out: 15, read: 0.3, write: 3.75 },
-  haiku: { in: 1, out: 5, read: 0.1, write: 1.25 },
-};
-
-function estimateCost(model: string, u: { inputTokens: number; outputTokens: number; cacheRead?: number; cacheWrite?: number }): number {
-  const key = model.includes("opus") ? "opus" : model.includes("haiku") ? "haiku" : "sonnet";
-  const p = PRICING[key] ?? PRICING.sonnet!;
-  return (u.inputTokens * p.in + u.outputTokens * p.out + (u.cacheRead ?? 0) * p.read + (u.cacheWrite ?? 0) * p.write) / 1e6;
-}
-
-function Composer({ app }: { app: KiApp }) {
-  const { state, sendPrompt, interrupt, toggleSettings, setThinking } = app;
+function Composer({ app, onDetails }: { app: KiApp; onDetails: () => void }) {
+  const { state, sendPrompt, interrupt, toggleSettings, setThinking, setActiveProvider } = app;
   const [text, setText] = useState("");
   const [menuIndex, setMenuIndex] = useState(0);
   const [menuDismissed, setMenuDismissed] = useState(false);
@@ -399,16 +674,17 @@ function Composer({ app }: { app: KiApp }) {
   const showMenu = !menuDismissed && text.startsWith("/") && !text.includes(" ") && !text.includes("\n");
   const filtered = showMenu ? commands.filter((c) => c.name.toLowerCase().startsWith(text.slice(1).toLowerCase())) : [];
 
-  // pi 风格用量: ↑↓R W CH $ 为累计统计; 百分比为"最近一次调用的输入规模 / 窗口" (真实占用)
-  const usage = state.usage;
-  const ctxPct = state.contextWindow > 0 ? Math.min(100, (state.lastInput / state.contextWindow) * 100) : 0;
-  const usedTokens = usage ? usage.inputTokens + usage.outputTokens : 0;
-  void usedTokens;
-  const usageText = usage
-    ? `↑${fmtTokens(usage.inputTokens)} ↓${fmtTokens(usage.outputTokens)} R${fmtTokens(usage.cacheRead ?? 0)} W${fmtTokens(usage.cacheWrite ?? 0)} ` +
-      `CH${usage.inputTokens + (usage.cacheRead ?? 0) > 0 ? (((usage.cacheRead ?? 0) / (usage.inputTokens + (usage.cacheRead ?? 0))) * 100).toFixed(1) : "0.0"}% ` +
-      `$${estimateCost(state.model, usage).toFixed(3)} ${ctxPct.toFixed(1)}%/${fmtTokens(state.contextWindow)} (auto)`
-    : `↑0 ↓0 R0 W0 CH0.0% $0.000 0.0%/${fmtTokens(state.contextWindow)} (auto)`;
+  const providers = state.settings.providers ?? [];
+  const activeId = state.settings.activeProviderId ?? providers[0]?.id;
+  const modelLabel = state.model || "(默认模型)";
+
+  // 上下文占用 = 最近一次调用输入 / 窗口 (真实); 本轮费用 = 累计差值, 未知模型不显示金额
+  const ctxPct =
+    state.contextWindow > 0 && state.lastInput > 0
+      ? Math.min(100, (state.lastInput / state.contextWindow) * 100)
+      : null;
+  const turn = state.turnUsage;
+  const turnCost = turn ? estimateCost(state.model, turn) : null;
 
   const submit = () => {
     if (state.busy) return;
@@ -475,72 +751,144 @@ function Composer({ app }: { app: KiApp }) {
           尚未设置 API key，<a onClick={() => toggleSettings(true)}>去设置</a>
         </div>
       )}
-      <div className="composer-meta">
-        <span className="model-chip" title="当前模型 (可在设置中修改)">
-          {state.model}
-        </span>
-        <span className="thinking-group" title="思考级别 — 越高思考越久，回答质量越高">
-          <span className="thinking-label">思考</span>
-          {THINKING_OPTIONS.map((o) => (
-            <button
-              key={o.level}
-              className={`thinking-btn${state.thinking === o.level ? " active" : ""}`}
-              onClick={() => setThinking(o.level)}
-            >
-              {o.label}
-            </button>
-          ))}
-        </span>
-        <span
-          className={`usage-text${ctxPct >= 85 ? " red" : ctxPct >= 60 ? " yellow" : ""}`}
-          title="↑输入 ↓输出 R缓存读 W缓存写 CH缓存命中率 $成本 · 上下文占用/窗口 (auto=自动压缩)"
-        >
-          {usageText}
-        </span>
-      </div>
-      <textarea
-        ref={taRef}
-        className="composer-input"
-        placeholder="描述你想做的事情，输入 / 查看命令"
-        value={text}
-        onChange={(e) => {
-          setText(e.target.value);
-          setMenuDismissed(false);
-          setMenuIndex(0);
-        }}
-        onKeyDown={onKeyDown}
-        rows={Math.min(6, Math.max(2, text.split("\n").length))}
-        autoFocus
-      />
-      {filtered.length > 0 && (
-        <div className="command-menu">
-          {filtered.slice(0, 8).map((c, i) => (
-            <div
-              key={c.name}
-              className={`command-item${i === Math.min(menuIndex, filtered.length - 1) ? " active" : ""}`}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                setText(`/${c.name} `);
-                taRef.current?.focus();
-              }}
-            >
-              <span className="command-name">/{c.name}</span>
-              <span className="command-desc">{c.description.slice(0, 60)}</span>
-            </div>
-          ))}
-        </div>
-      )}
-      <div className="composer-bar">
-        <span className="composer-tip">Enter 发送 · Shift+Enter 换行</span>
-        {state.busy ? (
-          <button className="btn danger" onClick={interrupt}>
-            ■ 停止
-          </button>
-        ) : (
-          <button className="btn primary" disabled={!canSend} onClick={submit}>
-            发送
-          </button>
+
+      <div className="composer-box">
+        <textarea
+          ref={taRef}
+          className="composer-input"
+          placeholder="描述你想完成的任务，输入 / 查看命令"
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value);
+            setMenuDismissed(false);
+            setMenuIndex(0);
+          }}
+          onKeyDown={onKeyDown}
+          rows={Math.min(6, Math.max(2, text.split("\n").length))}
+          autoFocus
+        />
+
+        {filtered.length > 0 && (
+          <div className="command-menu">
+            {filtered.slice(0, 8).map((c, i) => (
+              <div
+                key={c.name}
+                className={`command-item${i === Math.min(menuIndex, filtered.length - 1) ? " active" : ""}`}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  setText(`/${c.name} `);
+                  taRef.current?.focus();
+                }}
+              >
+                <span className="command-name">/{c.name}</span>
+                <span className="command-desc">{c.description.slice(0, 60)}</span>
+              </div>
+            ))}
+          </div>
         )}
+
+        <div className="composer-tools composer-bar">
+          <div className="composer-left">
+            <button type="button" className="tool-chip" onClick={() => app.openPanel("help")} title="查看全部命令">
+              <Icon name="terminal" size={13} />
+              命令
+            </button>
+
+            <details className="chip-menu" data-popover>
+              <summary className="tool-chip" title="切换模型配置（会重启 AI 引擎）">
+                <Icon name="cpu" size={13} />
+                <span className="chip-text">{modelLabel}</span>
+                <Icon name="chevronDown" size={12} />
+              </summary>
+              <div className="menu-pop up">
+                <div className="menu-label">模型配置</div>
+                {state.busy && <div className="menu-empty">任务运行中，结束后可切换模型</div>}
+                {providers.length === 0 && <div className="menu-empty">尚未配置模型</div>}
+                {providers.map((p) => (
+                  <button
+                    type="button"
+                    key={p.id}
+                    className={`menu-item${p.id === activeId ? " active" : ""}`}
+                    disabled={state.busy}
+                    onClick={(e) => {
+                      closePopover(e.currentTarget);
+                      if (p.id !== activeId) setActiveProvider(p.id);
+                    }}
+                  >
+                    <Icon name="cpu" size={14} />
+                    <span className="menu-item-main">{p.name}</span>
+                    <span className="menu-item-meta">{p.model ?? "默认"}</span>
+                  </button>
+                ))}
+                <div className="menu-sep" />
+                <button
+                  type="button"
+                  className="menu-item"
+                  onClick={(e) => {
+                    closePopover(e.currentTarget);
+                    toggleSettings(true);
+                  }}
+                >
+                  <Icon name="settings" size={14} /> 管理模型配置…
+                </button>
+              </div>
+            </details>
+
+            <details className="chip-menu" data-popover>
+              <summary className="tool-chip" title="思考级别 — 越高思考越久，回答质量越高">
+                <Icon name="spark" size={13} />
+                <span className="chip-text">思考 {THINKING_LABEL[state.thinking] ?? state.thinking}</span>
+                <Icon name="chevronDown" size={12} />
+              </summary>
+              <div className="menu-pop up">
+                {THINKING_OPTIONS.map((o) => (
+                  <button
+                    type="button"
+                    key={o.level}
+                    className={`menu-item thinking-btn${state.thinking === o.level ? " active" : ""}`}
+                    onClick={(e) => {
+                      closePopover(e.currentTarget);
+                      setThinking(o.level);
+                    }}
+                  >
+                    <span className="menu-item-main">{o.label}</span>
+                    {state.thinking === o.level && <Icon name="check" size={13} />}
+                  </button>
+                ))}
+              </div>
+            </details>
+          </div>
+
+          <div className="composer-right">
+            {state.busy ? (
+              <button className="btn danger" onClick={interrupt}>
+                <Icon name="stop" size={13} /> 停止
+              </button>
+            ) : (
+              <button className="btn primary" disabled={!canSend} onClick={submit}>
+                <Icon name="send" size={14} /> 发送
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+              <div className="composer-foot usage-text">
+        <span className={`ctx-dot${ctxPct !== null && ctxPct >= 85 ? " red" : ctxPct !== null && ctxPct >= 60 ? " yellow" : ""}`} />
+        <span>上下文 {ctxPct === null ? "—" : `${ctxPct.toFixed(0)}%`}</span>
+        {turn && (
+          <>
+            <span className="foot-sep">·</span>
+            <span>
+              本轮 {turnCost !== null ? `≈$${turnCost.toFixed(3)}` : `${fmtTokens(turn.inputTokens + turn.outputTokens)} tok`}
+            </span>
+          </>
+        )}
+        <button type="button" className="link-btn" onClick={onDetails}>
+          查看详情
+        </button>
+        <span className="foot-spacer" />
+        <span className="foot-hint">Enter 发送 · Shift+Enter 换行</span>
       </div>
     </div>
   );
@@ -549,15 +897,47 @@ function Composer({ app }: { app: KiApp }) {
 // ============ 主视图 ============
 
 export function ChatView({ app }: { app: KiApp }) {
-  const { state, setAutoApprove, dismissNotice } = app;
+  const { state, setAutoApprove, dismissNotice, setWorkspaceTrust } = app;
   const listRef = useRef<HTMLDivElement>(null);
+  const stickRef = useRef(true);
+  const [showJump, setShowJump] = useState(false);
+  const [showDetails, setShowDetails] = useState(false);
   const streamingId = state.streamingId;
 
-  // 自动滚动到底部 (新消息/流式期间)
+  // 只有用户在底部附近时才自动跟随; 正在读旧消息时不被拉回
+  const handleScroll = () => {
+    const el = listRef.current;
+    if (!el) return;
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 72;
+    stickRef.current = near;
+    setShowJump(!near);
+  };
+
   useEffect(() => {
     const el = listRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    const last = state.messages[state.messages.length - 1];
+    const force = last?.role === "user"; // 自己刚发消息 → 总是回到最新
+    if (stickRef.current || force) {
+      el.scrollTop = el.scrollHeight;
+      if (force) {
+        stickRef.current = true;
+        setShowJump(false);
+      }
+    }
   }, [state.messages, state.notices, streamingId]);
+
+  // 切换会话: 回到最新
+  useEffect(() => {
+    stickRef.current = true;
+    setShowJump(false);
+    const el = listRef.current;
+    if (el) {
+      requestAnimationFrame(() => {
+        el.scrollTop = el.scrollHeight;
+      });
+    }
+  }, [state.sessionFile]);
 
   const kernelBanner = (() => {
     switch (state.kernelStatus) {
@@ -576,16 +956,16 @@ export function ChatView({ app }: { app: KiApp }) {
 
   return (
     <main className="chat">
-      <header className="chat-header">
-        <span className="chat-title">{state.sessionTitle || "新会话"}</span>
-        <span className="chat-workspace" title={state.workspace ?? ""}>
-          {state.workspace}
-        </span>
-      </header>
+      <AppBar app={app} />
+      <TaskBar app={app} onDetails={() => setShowDetails(true)} />
+
+      {kernelBanner}
 
       {state.autoApprove && (
         <div className="auto-approve-bar">
-          <span>⚡ 自动允许已开启 — 但敏感操作（项目外/敏感文件/含外部内容）仍会询问</span>
+          <span className="banner-text">
+            <Icon name="spark" size={14} /> 自动允许已开启 — 但敏感操作（项目外/敏感文件/含外部内容）仍会询问
+          </span>
           <button className="btn ghost small" onClick={() => setAutoApprove(false)}>
             关闭
           </button>
@@ -594,44 +974,71 @@ export function ChatView({ app }: { app: KiApp }) {
 
       {!state.workspaceTrusted && (
         <div className="trust-banner">
-          <span>🔒 此工作空间未信任 — 项目配置（AGENTS.md）与项目技能未注入 AI，仅在界面展示</span>
-          <button className="btn ghost small" onClick={() => app.setWorkspaceTrust(true)}>
+          <span className="banner-text">
+            <Icon name="alert" size={14} /> 此工作空间未信任 — 项目配置（AGENTS.md）与项目技能未注入 AI，仅在界面展示
+          </span>
+          <button
+            className="btn ghost small"
+            onClick={() => setWorkspaceTrust(true)}
+            disabled={state.busy}
+            title={state.busy ? "任务运行中，结束后再修改信任状态" : undefined}
+          >
             信任此项目
           </button>
         </div>
       )}
 
-      <div className="message-list" ref={listRef}>
-        {kernelBanner}
-        {state.notices.map((n) => (
-          <NoticeRow key={n.id} n={n} onDismiss={dismissNotice} />
-        ))}
-        {state.messages.length === 0 && (
-          <div className="chat-empty">
-            <div className="chat-empty-title">你好！我是 ki 👋</div>
-            <p>我可以读取和修改你的项目文件。想让我做什么？</p>
+      <div className="message-area">
+        <div className="message-list" ref={listRef} onScroll={handleScroll}>
+          <div className="message-stream">
+            {state.notices.map((n) => (
+              <NoticeRow key={n.id} n={n} onDismiss={dismissNotice} />
+            ))}
+            {state.messages.length === 0 && (
+              <div className="chat-empty">
+                <div className="chat-empty-icon">
+                  <Icon name="message" size={22} />
+                </div>
+                <div className="chat-empty-title">你好，我是 ki</div>
+                <p>我可以读取和修改这个项目里的文件。说说你想完成什么？</p>
+              </div>
+            )}
+            {state.messages.map((m) =>
+              m.role === "user" ? (
+                <UserMessage key={m.id} msg={m} />
+              ) : (
+                <AssistantMessage
+                  key={m.id}
+                  msg={m}
+                  streaming={m.id === streamingId}
+                  cards={state.cards}
+                  liveThinking={state.thinkingMap[m.id]}
+                />
+              ),
+            )}
           </div>
-        )}
-        {state.messages.map((m) =>
-          m.role === "user" ? (
-            <UserMessage key={m.id} msg={m} />
-          ) : (
-            <AssistantMessage
-              key={m.id}
-              msg={m}
-              streaming={m.id === streamingId}
-              cards={state.cards}
-              liveThinking={state.thinkingMap[m.id]}
-            />
-          ),
+        </div>
+
+        {showJump && (
+          <button
+            type="button"
+            className="jump-bottom"
+            onClick={() => {
+              const el = listRef.current;
+              stickRef.current = true;
+              setShowJump(false);
+              if (el) el.scrollTop = el.scrollHeight;
+            }}
+          >
+            <Icon name="arrowDown" size={13} /> 回到最新
+          </button>
         )}
       </div>
 
-      <AgentStatusBar state={state} />
-
-      <Composer app={app} />
+      <Composer app={app} onDetails={() => setShowDetails(true)} />
       <ConfirmDialog app={app} />
       <InfoDialog app={app} />
+      {showDetails && <SessionDetailsDialog app={app} onClose={() => setShowDetails(false)} />}
     </main>
   );
 }

@@ -1,28 +1,14 @@
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { KiApp } from "../state.js";
+import { Icon } from "./Icon.js";
+import { basename, closePopover, fmtTime } from "../utils.js";
 
 /**
- * 侧边栏: 全部历史工作空间树。
- * - 顶部: 创建新的工作空间
- * - 每个工作空间: 名称 + 会话数 + "+" (该空间开新会话), 点击头部展开/收起
- * - 会话: 点击恢复 (跨工作空间自动切换), 删除需二次确认
+ * 侧边栏 (§3): 品牌 / 搜索 / 新建任务 / 工作空间树 / 设置。
+ * - 搜索仅过滤会话与工作空间名 (文件搜索需要后端接口, 暂不提供)
+ * - 当前会话浅色高亮 + 细强调线; 工作空间不再整块高亮
+ * - 破坏性操作沿用原有二次确认
  */
-
-function fmtTime(ts: number): string {
-  const d = new Date(ts);
-  const now = new Date();
-  const sameDay = d.toDateString() === now.toDateString();
-  return sameDay
-    ? d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })
-    : d.toLocaleDateString("zh-CN", { month: "2-digit", day: "2-digit" });
-}
-
-function basename(p: string): string {
-  const trimmed = p.replace(/[\\/]+$/, "");
-  const parts = trimmed.split(/[\\/]/);
-  return parts.at(-1) || p;
-}
-
 export function Sidebar({ app, width }: { app: KiApp; width?: number }) {
   const {
     state,
@@ -32,12 +18,39 @@ export function Sidebar({ app, width }: { app: KiApp; width?: number }) {
     createWorkspace,
     newSessionIn,
     switchWorkspace,
-    refreshWorkspaces,
     deleteWorkspace,
+    newSession,
+    notify,
   } = app;
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [query, setQuery] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
 
-  const activeWs = state.workspace;
+  // Ctrl/Cmd+K 聚焦搜索
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        searchRef.current?.focus();
+        searchRef.current?.select();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const q = query.trim().toLowerCase();
+  const filtered = useMemo(
+    () =>
+      state.workspaces
+        .map((ws) => {
+          const nameHit = basename(ws.workspace).toLowerCase().includes(q);
+          const sessions = q && !nameHit ? ws.sessions.filter((s) => s.title.toLowerCase().includes(q)) : ws.sessions;
+          return { ws, sessions, show: !q || nameHit || sessions.length > 0 };
+        })
+        .filter((x) => x.show),
+    [state.workspaces, q],
+  );
 
   const toggle = (ws: string) => {
     const next = new Set(collapsed);
@@ -46,93 +59,177 @@ export function Sidebar({ app, width }: { app: KiApp; width?: number }) {
     setCollapsed(next);
   };
 
+  const startNewTask = () => {
+    if (state.busy) {
+      notify("当前任务正在运行，请先停止再新建任务");
+      return;
+    }
+    newSession();
+  };
+
   const handleDeleteWs = (ws: string, name: string, count: number) => {
+    if (state.busy) {
+      notify("当前任务正在运行，请先停止再删除工作空间");
+      return;
+    }
     if (window.confirm(`删除工作空间「${name}」及其全部 ${count} 个会话？此操作不可撤销。`)) {
       deleteWorkspace(ws);
     }
   };
 
   const handleDelete = (file: string, title: string) => {
+    if (state.busy) {
+      notify("当前任务正在运行，请先停止再删除会话");
+      return;
+    }
     if (window.confirm(`删除会话「${title}」？此操作不可撤销。`)) {
       deleteSession(file);
-      refreshWorkspaces();
     }
   };
 
   return (
     <aside className="sidebar" style={width ? { width } : undefined}>
-      <button className="btn new-session" onClick={() => void createWorkspace()}>
-        ＋ 创建新的工作空间
-      </button>
+      <div className="sidebar-head">
+        <div className="brand-logo">ki</div>
+        <div className="brand-text">
+          <div className="brand-name">ki</div>
+          <div className="brand-sub">AI Coding Agent</div>
+        </div>
+      </div>
+
+      <div className="sidebar-actions">
+        <label className="search-box">
+          <Icon name="search" size={14} className="search-icon" />
+          <input
+            ref={searchRef}
+            type="text"
+            value={query}
+            placeholder="搜索会话"
+            spellCheck={false}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setQuery("");
+                e.currentTarget.blur();
+              }
+            }}
+            aria-label="搜索会话"
+          />
+          {query ? (
+            <button type="button" className="search-clear" onClick={() => setQuery("")} aria-label="清除搜索">
+              <Icon name="x" size={12} />
+            </button>
+          ) : (
+            <kbd className="search-kbd">Ctrl K</kbd>
+          )}
+        </label>
+
+        <div className="new-task-row">
+          <button type="button" className="btn primary new-task" onClick={startNewTask} disabled={state.busy}>
+            <Icon name="plus" size={15} />
+            新建任务
+          </button>
+          <details className="chip-menu new-task-more" data-popover>
+            <summary className="btn icon-btn new-task-caret" title="更多新建选项" aria-label="更多新建选项">
+              <Icon name="chevronDown" size={14} />
+            </summary>
+            <div className="menu-pop down right">
+              <button type="button" className="menu-item" onClick={(e) => { closePopover(e.currentTarget); startNewTask(); }}>
+                <Icon name="plus" size={14} /> 在当前工作空间新建任务
+              </button>
+              <button
+                type="button"
+                className="menu-item"
+                onClick={(e) => {
+                  closePopover(e.currentTarget);
+                  void createWorkspace();
+                }}
+              >
+                <Icon name="folder" size={14} /> 打开文件夹作为工作空间…
+              </button>
+            </div>
+          </details>
+        </div>
+      </div>
 
       <div className="ws-list">
         {state.workspaces.length === 0 && <div className="sidebar-empty">还没有工作空间</div>}
-        {state.workspaces.map((ws) => {
-          const active = ws.workspace === activeWs;
-          const isCollapsed = !active && collapsed.has(ws.workspace);
+        {state.workspaces.length > 0 && filtered.length === 0 && (
+          <div className="sidebar-empty">没有匹配「{query.trim()}」的会话</div>
+        )}
+        {filtered.map(({ ws, sessions }) => {
+          const active = ws.workspace === state.workspace;
+          const isCollapsed = !active && !q && collapsed.has(ws.workspace);
+          const wsName = basename(ws.workspace);
           return (
-            <div key={ws.workspace} className={`ws-item${active ? " active" : ""}`}>
-              <div
-                className="ws-head"
-                onClick={() => toggle(ws.workspace)}
-                title={ws.workspace}
-              >
-                <span className="ws-icon">{active ? "🟢" : "📁"}</span>
-                <span className="ws-name">{basename(ws.workspace)}</span>
+            <div key={ws.workspace} className={`ws-item ws-group${active ? " active" : ""}`}>
+              <div className="ws-head">
+                <button
+                  type="button"
+                  className="ws-toggle"
+                  onClick={() => toggle(ws.workspace)}
+                  title={ws.workspace}
+                  aria-expanded={!isCollapsed}
+                >
+                  <Icon name="chevronDown" size={13} className={`ws-caret${isCollapsed ? " collapsed" : ""}`} />
+                  <Icon name="folder" size={14} className="ws-folder" />
+                  <span className="ws-name">{wsName}</span>
+                </button>
                 <span className="ws-count">{ws.sessions.length}</span>
-                <span
-                  className="ws-del"
-                  role="button"
-                  title="删除此工作空间"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleDeleteWs(ws.workspace, basename(ws.workspace), ws.sessions.length);
-                  }}
-                >
-                  🗑
-                </span>
-                <span
-                  className="ws-add"
-                  role="button"
-                  title="在此工作空间开启新会话"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    newSessionIn(ws.workspace);
-                  }}
-                >
-                  ＋
+                <span className="ws-actions">
+                  <button
+                    type="button"
+                    className="icon-btn ws-add"
+                    title="在此工作空间新建任务"
+                    aria-label="在此工作空间新建任务"
+                    onClick={() => newSessionIn(ws.workspace)}
+                  >
+                    <Icon name="plus" size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn danger"
+                    title="删除此工作空间"
+                    aria-label="删除此工作空间"
+                    onClick={() => handleDeleteWs(ws.workspace, wsName, ws.sessions.length)}
+                  >
+                    <Icon name="trash" size={13} />
+                  </button>
                 </span>
               </div>
+
               {!isCollapsed && (
                 <div className="ws-sessions">
-                  {ws.sessions.length === 0 && <div className="ws-empty">（无会话）</div>}
-                  {ws.sessions.map((s) => {
+                  {sessions.length === 0 && <div className="ws-empty">{q ? "无匹配会话" : "暂无会话"}</div>}
+                  {sessions.map((s) => {
                     const sActive = active && s.sessionFile === state.sessionFile;
+                    const openSession = () => {
+                      if (active) resumeSession(s.sessionFile);
+                      else switchWorkspace(ws.workspace, s.sessionFile);
+                    };
                     return (
                       <div
                         key={s.sessionFile}
                         className={`session-item${sActive ? " active" : ""}`}
-                        title={s.sessionFile}
-                        onClick={() => {
-                          if (active) resumeSession(s.sessionFile);
-                          else switchWorkspace(ws.workspace, s.sessionFile);
+                        onClick={(e) => {
+                          // 行内空白也可点击 (按钮点击由按钮自己处理, 避免双触发)
+                          if (e.target === e.currentTarget) openSession();
                         }}
                       >
-                        <div className="session-item-title">{s.title}</div>
-                        <div className="session-item-meta">
-                          {fmtTime(s.updated)}
-                          <span
-                            className="session-delete"
-                            role="button"
-                            title="删除会话"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleDelete(s.sessionFile, s.title);
-                            }}
-                          >
-                            ✕
-                          </span>
-                        </div>
+                        <button type="button" className="session-main" title={s.sessionFile} onClick={openSession}>
+                          <Icon name="message" size={13} className="session-icon" />
+                          <span className="session-title session-item-title">{s.title}</span>
+                          <span className="session-time">{fmtTime(s.updated)}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="session-del session-delete icon-btn danger"
+                          title="删除会话"
+                          aria-label="删除会话"
+                          onClick={() => handleDelete(s.sessionFile, s.title)}
+                        >
+                          <Icon name="trash" size={13} />
+                        </button>
                       </div>
                     );
                   })}
@@ -144,8 +241,13 @@ export function Sidebar({ app, width }: { app: KiApp; width?: number }) {
       </div>
 
       <div className="sidebar-footer">
-        <button className="btn ghost" onClick={() => toggleSettings(true)}>
-          ⚙ 设置
+        <button
+          type="button"
+          className={`footer-item${state.showSettings ? " active" : ""}`}
+          onClick={() => toggleSettings(true)}
+        >
+          <Icon name="settings" size={15} />
+          设置
         </button>
       </div>
     </aside>

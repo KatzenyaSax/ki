@@ -28,6 +28,9 @@ export interface ToolCardState {
   status: "queued" | "waiting_confirm" | "running" | "done" | "failed" | "rejected";
   error?: string;
   result?: { content: string; truncated?: boolean };
+  /** 本次运行内实测的执行时间 (事件到达时间; resume 后无数据 → 不展示) */
+  startedAt?: number;
+  endedAt?: number;
   /** 子代理进度 (v3-0004: tool === "subagent" 时, 由 subagent_event 驱动) */
   sub?: SubagentCardState;
   /** codemode 代码内工具调用 (0005: tool === "run_code" 时, 由 code_exec_event 驱动) */
@@ -80,6 +83,12 @@ export interface UiState {
   usage: Usage | null;
   /** 最近一次调用的输入规模 (当前上下文占用%, 持久化) */
   lastInput: number;
+  /** 本轮增量用量 (agent_done 的累计值 - 轮开始时累计值; 中断则无) */
+  turnUsage: Usage | null;
+  /** 轮开始时的会话累计用量 (用于算本轮增量) */
+  turnUsageBase: Usage | null;
+  /** 最近一轮的结果 (用于任务栏状态徽标; 与 busy 配合) */
+  lastOutcome: "done" | "interrupted" | "error" | null;
   /** 上下文窗口大小 (hello 上报) */
   contextWindow: number;
   /** 当前模型 (settings.model) */
@@ -132,6 +141,9 @@ const initialState: UiState = {
   reqSeq: 0,
   usage: null,
   lastInput: 0,
+  turnUsage: null,
+  turnUsageBase: null,
+  lastOutcome: null,
   contextWindow: 200_000,
   model: DEFAULT_MODEL,
   thinking: DEFAULT_THINKING,
@@ -249,7 +261,18 @@ export function reducer(state: UiState, action: Action): UiState {
   switch (action.type) {
     case "hello":
       // 新内核就绪: 防御性重置 busy/弹窗 (崩溃重启后不会卡死); trusted 驱动未信任横幅
-      return { ...state, sessionFile: action.sessionFile, workspaceTrusted: action.trusted ?? state.workspaceTrusted, busy: false, pendingConfirm: null };
+      return {
+        ...state,
+        sessionFile: action.sessionFile,
+        workspaceTrusted: action.trusted ?? state.workspaceTrusted,
+        busy: false,
+        pendingConfirm: null,
+        agentPhase: "idle",
+        toolLabel: "",
+        lastOutcome: null,
+        turnUsage: null,
+        turnUsageBase: null,
+      };
 
     case "hello-meta":
       return { ...state, contextWindow: action.contextWindow ?? state.contextWindow };
@@ -258,7 +281,16 @@ export function reducer(state: UiState, action: Action): UiState {
       const e = action.event;
       switch (e.type) {
         case "agent_start":
-          return { ...state, busy: true, agentPhase: "idle", toolLabel: "", notices: state.notices.filter((n) => n.kind !== "error") };
+          return {
+            ...state,
+            busy: true,
+            agentPhase: "idle",
+            toolLabel: "",
+            lastOutcome: null,
+            turnUsage: null,
+            turnUsageBase: state.usage,
+            notices: state.notices.filter((n) => n.kind !== "error"),
+          };
         case "message_delta": {
           const messages = [...state.messages];
           let msg = messages.find((m) => m.id === e.messageId);
@@ -318,9 +350,17 @@ export function reducer(state: UiState, action: Action): UiState {
         case "tool_status": {
           const card = state.cards[e.toolCallId];
           if (!card) return state;
+          const now = Date.now();
+          const terminal = e.status === "done" || e.status === "failed" || e.status === "rejected";
           const cards = {
             ...state.cards,
-            [e.toolCallId]: { ...card, status: e.status, error: e.error ?? card.error },
+            [e.toolCallId]: {
+              ...card,
+              status: e.status,
+              error: e.error ?? card.error,
+              startedAt: e.status === "running" && !card.startedAt ? now : card.startedAt,
+              endedAt: terminal ? now : card.endedAt,
+            },
           };
           return { ...state, cards, agentPhase: e.status === "running" ? "tool" : state.agentPhase };
         }
@@ -344,15 +384,49 @@ export function reducer(state: UiState, action: Action): UiState {
 
         case "auto_approve":
           return { ...state, autoApprove: e.on };
-        case "agent_done":
-          return { ...state, busy: false, streamingId: null, agentPhase: "done" };
+        case "agent_done": {
+          // usage 是会话累计值 → 与轮开始时的累计值做差, 得到本轮真实用量
+          const base = state.turnUsageBase;
+          const u = e.usage;
+          const turnUsage: Usage = base
+            ? {
+                inputTokens: Math.max(0, u.inputTokens - base.inputTokens),
+                outputTokens: Math.max(0, u.outputTokens - base.outputTokens),
+                cacheRead: Math.max(0, (u.cacheRead ?? 0) - (base.cacheRead ?? 0)),
+                cacheWrite: Math.max(0, (u.cacheWrite ?? 0) - (base.cacheWrite ?? 0)),
+              }
+            : {
+                inputTokens: u.inputTokens,
+                outputTokens: u.outputTokens,
+                cacheRead: u.cacheRead ?? 0,
+                cacheWrite: u.cacheWrite ?? 0,
+              };
+          return {
+            ...state,
+            busy: false,
+            streamingId: null,
+            agentPhase: "done",
+            usage: u,
+            turnUsage,
+            turnUsageBase: u,
+            lastOutcome: "done",
+          };
+        }
         case "interrupted": {
           const notices = [...state.notices, notice("warn", "已中断" + (e.partialMessage ? " — 保留了部分回复" : ""))];
-          return { ...state, busy: false, streamingId: null, notices, agentPhase: "done" };
+          return { ...state, busy: false, streamingId: null, notices, agentPhase: "done", lastOutcome: "interrupted" };
         }
         case "error": {
           const text = e.retryable ? `${e.message} (可重试)` : e.message;
-          return { ...state, notices: [...state.notices, notice("error", text)], agentPhase: "error" };
+          // 错误是最终态: 内核不会补发 agent_done, 这里必须解除 busy, 否则输入区一直停在"停止"
+          return {
+            ...state,
+            busy: false,
+            streamingId: null,
+            notices: [...state.notices, notice("error", text)],
+            agentPhase: "error",
+            lastOutcome: "error",
+          };
         }
         case "compaction": {
           if (e.state === "started") {
@@ -422,8 +496,14 @@ export function reducer(state: UiState, action: Action): UiState {
             lastInput: data.session.lastInput ?? state.lastInput,
             cards,
             thinkingMap: {},
-                  streamingId: null,
+            streamingId: null,
             busy: false,
+            agentPhase: "idle",
+            toolLabel: "",
+            lastOutcome: null,
+            turnUsage: null,
+            turnUsageBase: null,
+            pendingConfirm: null,
           };
         }
         if (data?.sessions) return { ...state, sessions: data.sessions };
@@ -477,6 +557,9 @@ export function reducer(state: UiState, action: Action): UiState {
         sessionTitle: "",
         usage: null,
         lastInput: 0,
+        turnUsage: null,
+        turnUsageBase: null,
+        lastOutcome: null,
         streamingId: null,
         busy: false,
       };
@@ -671,11 +754,19 @@ export function useKiApp(): KiApp {
     request("list_workspaces");
   }, [request]);
   const newSession = useCallback(() => {
+    if (stateRef.current.busy) {
+      dispatch({ type: "notice", notice: notice("info", "当前任务正在运行，请先停止再新建会话") });
+      return;
+    }
     request("new_session");
     refreshWorkspaces();
   }, [request, refreshWorkspaces]);
   const resumeSession = useCallback(
     (file: string) => {
+      if (stateRef.current.busy) {
+        dispatch({ type: "notice", notice: notice("info", "当前任务正在运行，请先停止再切换会话") });
+        return;
+      }
       request("resume", { sessionFile: file });
       refreshWorkspaces();
     },
@@ -727,6 +818,12 @@ export function useKiApp(): KiApp {
   /** 切换当前模型配置 (/model 选择): 主进程重启内核 → 同步设置 */
   const setActiveProvider = useCallback(
     (id: string) => {
+      if (stateRef.current.busy) {
+        dispatch({ type: "notice", notice: notice("info", "当前任务正在运行，结束后再切换模型") });
+        return;
+      }
+      // 切模型会重启内核; 锁住当前会话, 否则 hello 后默认 resume 到"最新会话"
+      if (stateRef.current.sessionFile) pendingResumeRef.current = stateRef.current.sessionFile;
       void window.ki.setSettings({ activeProviderId: id }).then(() => {
         void window.ki.getSettings().then((s) => dispatch({ type: "settings-loaded", settings: s }));
       });
@@ -759,6 +856,11 @@ export function useKiApp(): KiApp {
 
   /** codemode 内测开关 (0005): 保存设置 → 主进程重启内核 → 刷新设置 */
   const setCodemode = useCallback((on: boolean) => {
+    if (stateRef.current.busy) {
+      dispatch({ type: "notice", notice: notice("info", "当前任务正在运行，结束后再修改该设置") });
+      return;
+    }
+    if (stateRef.current.sessionFile) pendingResumeRef.current = stateRef.current.sessionFile;
     void window.ki.setSettings({ codemode: on }).then(() => {
       void window.ki.getSettings().then((s) => dispatch({ type: "settings-loaded", settings: s }));
     });
@@ -768,6 +870,11 @@ export function useKiApp(): KiApp {
   const setWorkspaceTrust = useCallback((trusted: boolean) => {
     const ws = stateRef.current.workspace;
     if (!ws) return;
+    if (stateRef.current.busy) {
+      dispatch({ type: "notice", notice: notice("info", "当前任务正在运行，结束后再修改信任状态") });
+      return;
+    }
+    if (stateRef.current.sessionFile) pendingResumeRef.current = stateRef.current.sessionFile;
     dispatch({ type: "workspace-trusted", trusted });
     void window.ki.setWorkspaceTrust(ws, trusted);
   }, []);
@@ -780,6 +887,10 @@ export function useKiApp(): KiApp {
   /** 切换工作空间: 主进程重启内核 → hello → 恢复目标会话 */
   const switchWorkspace = useCallback(
     (path: string, resume?: string | null) => {
+      if (stateRef.current.busy) {
+        dispatch({ type: "notice", notice: notice("info", "当前任务正在运行，请先停止再切换工作空间") });
+        return;
+      }
       pendingResumeRef.current = resume ?? null;
       dispatch({ type: "workspace-switching", path, resume });
       void window.ki.switchWorkspace(path);
@@ -789,6 +900,10 @@ export function useKiApp(): KiApp {
 
   /** 创建新的工作空间 (文件夹选择器) */
   const createWorkspace = useCallback(async () => {
+    if (stateRef.current.busy) {
+      dispatch({ type: "notice", notice: notice("info", "当前任务正在运行，请先停止再切换工作空间") });
+      return;
+    }
     const ws = await window.ki.pickWorkspace();
     if (ws) {
       dispatch({ type: "workspace-switching", path: ws, resume: null });
