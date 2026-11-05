@@ -1,0 +1,17 @@
+## Test scope: core project code only
+
+Contributors MUST NOT write tests for any non-core project code. This prohibitionapplies repository-wide, not just to reference downloads, and has no authorizationexception. Non-core code includes development/maintenance scripts, downloaders,documentation/board generators, build/release helpers and other auxiliary tooling.A request to implement or improve such code does not permit tests.
+
+Do not add unit, integration or CLI tests, test fixtures/harnesses, or CI testjobs for non-core code. Do not bypass this rule by calling them self-tests,validation scripts or automated smoke checks. Inspect the code and, when useful,manually exercise the requested operation; report limitations/failures honestly.Existing plans, task cards and historical authorizations for auxiliary-tool orcomparator/harness self-tests do not override this prohibition. Contributors MUSTNOT request an exception.
+
+The previously agreed tests of Diana core behavior remain in scope: nativeDEX/decompiler semantics, input/query/extraction correctness and resource/filesafety through public interfaces. Test tooling MAY support those core E2E cases,but contributors MUST NOT test the tooling itself. BasicCLI/help/getter/forwarding tests remain excluded as described above.
+
+Contributors MUST NOT introduce algorithmically complex test or validation codefor a capability change. Reuse existing fixtures, Drivers and independentexpectations; prefer small fixed counterexamples over new interpreters, solvers,Cartesian-product generators or comparison frameworks.
+
+Before adding a core test, contributors MUST identify its invariant or regressionand inspect existing coverage through the relevant public interface. ContributorsSHOULD extend an existing test with table-driven inputs when the inputs exercisethe same contract and failure path. A separate test requires a distinct semanticobligation, failure path or regression. Contributors MUST NOT duplicate genericbudget, cancellation, reference-bound or serialization checks unless a differentproducer or control path requires independent coverage. Test consolidation MUSTpreserve unique counterexamples, independent expectations and classified failures;reducing the number of test functions alone does not establish deduplication.
+
+Regression review MUST check affected original member identities, Javaavailability and classified failures, not only whole-case totals. ContributorsMUST distinguish unverified drafts from the accepted baseline and obtain operatorapproval before withdrawing or committing unrelated uncommitted work.
+
+Contributors SHOULD run relevant existing core cases for coherent changes andthe full required set at integration/final-acceptance boundaries. Cross-cuttingchanges or observed regressions can require another full run; editing anotherfile alone is not a reason to repeat it. These scheduling choices MUST NOT turnunexecuted required evidence into a pass.
+
+Reference downloads do not require checksum verification. Keep source URLs andfixed revisions for attribution/lookup, preserve local changes, and never buildor test reference projects as part of downloading. Keep PDF-origin papers/slidesas same-name UTF-8 TXT only: reuse existing text, otherwise convert with Poppler(and OCR when needed), and do not retain PDFs after successful conversion. Keepthe original public URLs for online consultation. This does not change theseparate core E2E fixture/toolchain integrity requirements.

@@ -1,4 +1,4 @@
-import type { AgentEvent, ThinkingLevel } from "@ki/shared";
+import type { AgentEvent, AppMode, GeneralPromptContext, ThinkingLevel } from "@ki/shared";
 import type { Provider } from "../provider/types.js";
 import type { Tool } from "../tools/tool.js";
 import type { PermissionGate } from "../perm/gate.js";
@@ -41,6 +41,10 @@ export interface SubagentRunnerOptions {
   untrustedWorkspace?: boolean;
   /** codemode (0005): 子循环同步开启代码模式引导 (工具集由父循环透传) */
   codemodeEnabled?: boolean;
+  /** 运行模式 (general 子代理继承同一套受限工具与 system prompt) */
+  mode?: AppMode;
+  /** General: 父循环本轮冻结的上下文 (子代理沿用同一 activeFile) */
+  getGeneralContext?: () => GeneralPromptContext | null;
   limits?: SubagentLimits;
   /** 父循环事件出口: 子事件包一层 `subagent_event` (与父卡片 toolCallId 关联) */
   emit: (event: AgentEvent) => void;
@@ -84,6 +88,7 @@ export class SubagentRunner {
 
     const child = new AgentLoop({
       workspace: this.opts.workspace,
+      mode: this.opts.mode,
       model: this.opts.model,
       provider: this.opts.provider,
       tools: this.opts.getTools().filter((t) => t.name !== "subagent"), // 禁止嵌套
@@ -116,7 +121,10 @@ export class SubagentRunner {
 
     this.active.add(child);
     try {
-      await child.runTurn(run.task, { signal: controller.signal });
+      await child.runTurn(run.task, {
+        signal: controller.signal,
+        generalContext: this.opts.getGeneralContext?.() ?? null,
+      });
       const messages = session.getMessages();
       const last = messages.at(-1);
       const conclusion = last?.role === "assistant" && last.text.trim() ? last.text.trim() : null;

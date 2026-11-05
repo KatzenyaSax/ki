@@ -1,11 +1,17 @@
 import { useEffect, useReducer, useRef, useCallback } from "react";
 import type {
   AgentEvent,
+  AppMode,
   ConfirmDecision,
   FileChange,
+  GeneralPromptContext,
+  GeneralWorkspaceState,
+  LibraryFile,
+  LibraryFileKind,
   McpServerConfig,
   McpServerInfo,
   Response,
+  SelectionContext,
   SessionMessage,
   SkillInfo,
   ThinkingLevel,
@@ -65,6 +71,30 @@ export interface SessionListItem {
   updated: number;
 }
 
+// ---- General 模式 (文件库工作区) ----
+
+/** 一个打开的 Tab: 文件元数据 + 每 Tab 独立状态 */
+export interface OpenFileTab {
+  file: LibraryFile;
+  dirty: boolean;
+  saving: boolean;
+  loading: boolean;
+  activeSheetId?: string | null;
+  activeSheetName?: string | null;
+}
+
+export interface GeneralLayoutState {
+  /** 文件区占可用宽度比例 (0.25-0.85) */
+  splitRatio: number;
+  chatCollapsed: boolean;
+}
+
+/** 未保存的文本编辑草稿 (只在渲染层; 二进制/表格操作直接提交) */
+export interface FileDraft {
+  content: string;
+  revision: number;
+}
+
 export interface UiState {
   kernelStatus: KernelStatus;
   kernelDetail?: string;
@@ -116,6 +146,31 @@ export interface UiState {
   infoPanel: "skills" | "help" | "providers" | null;
   /** 切换工作空间后待恢复的会话文件; "new" = 开新会话 */
   pendingResume: string | "new" | null;
+  // ---- General 模式 ----
+  /** 应用模式 (general = 文件库工作台) */
+  mode: AppMode;
+  /** 文件库已就绪 (hello.libraryReady) */
+  libraryReady: boolean;
+  /** 文件库列表 (最近访问优先; 不含回收站) */
+  files: LibraryFile[];
+  /** 回收站文件 */
+  trashFiles: LibraryFile[];
+  /** 已打开 Tab (有序; 同一 fileId 只出现一次) */
+  openedFiles: OpenFileTab[];
+  /** 当前激活文件 */
+  activeFileId: string | null;
+  /** 文件区/聊天区布局 */
+  layout: GeneralLayoutState;
+  /** 当前选区 (DOCX/XLSX/PDF; 绑定 fileId + revision) */
+  selectionContext: SelectionContext | null;
+  /** 文件库列表加载中 */
+  filesLoading: boolean;
+  /** 待确认的模式切换 (有未保存修改时) */
+  pendingModeSwitch: AppMode | null;
+  /** 待确认关闭的 dirty Tab */
+  pendingCloseFileId: string | null;
+  /** 恢复工作区时被跳过的文件 ids */
+  missingFileIds: string[];
 }
 
 const DEFAULT_MODEL = "claude-sonnet-4-5";
@@ -159,11 +214,23 @@ const initialState: UiState = {
   workspaceTrusted: true,
   infoPanel: null,
   pendingResume: null,
+  mode: "general",
+  libraryReady: false,
+  files: [],
+  trashFiles: [],
+  openedFiles: [],
+  activeFileId: null,
+  layout: { splitRatio: 0.6, chatCollapsed: false },
+  selectionContext: null,
+  filesLoading: false,
+  pendingModeSwitch: null,
+  pendingCloseFileId: null,
+  missingFileIds: [],
 };
 
 export type Action =
   | { type: "event"; event: AgentEvent }
-  | { type: "hello"; sessionFile: string; trusted?: boolean }
+  | { type: "hello"; sessionFile: string; trusted?: boolean; mode?: AppMode; libraryReady?: boolean }
   | { type: "hello-meta"; contextWindow?: number }
   | { type: "response"; msg: Response }
   | { type: "status"; status: KernelStatus; detail?: string }
@@ -182,7 +249,25 @@ export type Action =
   | { type: "workspace-trusted"; trusted: boolean }
   | { type: "confirm-resolved" }
   | { type: "auto-approve"; on: boolean }
-  | { type: "dismiss-notice"; id: string };
+  | { type: "dismiss-notice"; id: string }
+  // ---- General 模式 ----
+  | { type: "mode"; mode: AppMode }
+  | { type: "library-ready"; ready: boolean }
+  | { type: "files-loading"; loading: boolean }
+  | { type: "files-loaded"; files: LibraryFile[] }
+  | { type: "file-opened"; file: LibraryFile }
+  | { type: "file-closed"; fileId: string }
+  | { type: "active-file"; fileId: string | null }
+  | { type: "file-updated"; file: LibraryFile }
+  | { type: "file-dirty"; fileId: string; dirty: boolean }
+  | { type: "file-saving"; fileId: string; saving: boolean }
+  | { type: "file-loading"; fileId: string; loading: boolean }
+  | { type: "tab-sheet"; fileId: string; sheetId: string; sheetName: string }
+  | { type: "general-layout"; splitRatio?: number; chatCollapsed?: boolean }
+  | { type: "selection"; selection: SelectionContext | null }
+  | { type: "general-restored"; state: GeneralWorkspaceState | null; missing: string[] }
+  | { type: "mode-switch-pending"; mode: AppMode | null }
+  | { type: "close-pending"; fileId: string | null };
 
 const notice = (kind: Notice["kind"], text: string): Notice => ({
   id: crypto.randomUUID(),
@@ -191,6 +276,11 @@ const notice = (kind: Notice["kind"], text: string): Notice => ({
 });
 
 let localSeq = 0;
+
+/** 未保存的文本编辑草稿 (模块级; 供保存/模式切换/退出确认访问) */
+const drafts = new Map<string, FileDraft>();
+
+const dirtyCount = (): number => drafts.size;
 
 /** 子代理事件融入父卡片 (phase/tools/文本), confirm/auto_approve 上浮到主界面 (v3-0004) */
 function applySubagentEvent(state: UiState, parentId: string, event: AgentEvent): UiState {
@@ -272,6 +362,58 @@ function applyCodeExecEvent(state: UiState, parentId: string, event: AgentEvent)
   return next;
 }
 
+/** 从文件元数据建立 Tab (保留独立状态) */
+function tabOf(file: LibraryFile, prev?: OpenFileTab): OpenFileTab {
+  return {
+    file,
+    dirty: prev?.dirty ?? false,
+    saving: prev?.saving ?? false,
+    loading: prev?.loading ?? false,
+    activeSheetId: prev?.activeSheetId ?? null,
+    activeSheetName: prev?.activeSheetName ?? null,
+  };
+}
+
+const DEFAULT_SPLIT = 0.6;
+
+function clampSplit(ratio: number): number {
+  return Math.min(0.85, Math.max(0.25, Number.isFinite(ratio) ? ratio : DEFAULT_SPLIT));
+}
+
+/** 从 ids + 当前文件缓存重建 Tab 集合 (不存在/已删除的跳过) */
+function rebuildTabs(
+  files: LibraryFile[],
+  ids: string[],
+  activeFileId: string | null,
+  prev: OpenFileTab[],
+): { openedFiles: OpenFileTab[]; activeFileId: string | null } {
+  const byId = new Map(files.filter((f) => !f.deletedAt).map((f) => [f.id, f]));
+  const prevById = new Map(prev.map((t) => [t.file.id, t]));
+  const openedFiles: OpenFileTab[] = [];
+  for (const id of ids) {
+    const file = byId.get(id);
+    if (!file || openedFiles.some((t) => t.file.id === id)) continue;
+    openedFiles.push(tabOf(file, prevById.get(id)));
+  }
+  const active = activeFileId && openedFiles.some((t) => t.file.id === activeFileId) ? activeFileId : (openedFiles[0]?.file.id ?? null);
+  return { openedFiles, activeFileId: active };
+}
+
+/** 构造本轮 prompt 的 General 上下文快照 (不可变; Renderer 只负责提交时的状态) */
+export function generalContextOf(state: UiState): GeneralPromptContext {
+  const active = state.openedFiles.find((t) => t.file.id === state.activeFileId) ?? null;
+  return {
+    activeFileId: active?.file.id ?? null,
+    ...(active ? { activeFileName: active.file.name, activeFileKind: active.file.kind, activeFileRevision: active.file.revision } : {}),
+    openedFileIds: state.openedFiles.map((t) => t.file.id),
+    openedFiles: state.openedFiles.map((t) => ({ id: t.file.id, name: t.file.name, kind: t.file.kind, revision: t.file.revision })),
+    ...(active?.activeSheetId || active?.activeSheetName
+      ? { activeSheetId: active.activeSheetId ?? null, activeSheetName: active.activeSheetName ?? null }
+      : {}),
+    ...(state.selectionContext ? { selectionContext: state.selectionContext } : {}),
+  };
+}
+
 export function reducer(state: UiState, action: Action): UiState {
   switch (action.type) {
     case "hello":
@@ -280,6 +422,8 @@ export function reducer(state: UiState, action: Action): UiState {
         ...state,
         sessionFile: action.sessionFile,
         workspaceTrusted: action.trusted ?? state.workspaceTrusted,
+        mode: action.mode ?? state.mode,
+        libraryReady: action.libraryReady ?? state.libraryReady,
         busy: false,
         pendingConfirm: null,
         agentPhase: "idle",
@@ -546,6 +690,7 @@ export function reducer(state: UiState, action: Action): UiState {
       return {
         ...state,
         settings: action.settings,
+        mode: action.settings.mode === "coding" ? "coding" : action.settings.mode === "general" ? "general" : state.mode,
         // 关键: workspace 也来自 settings, 选完文件夹后据此切换到聊天页
         workspace: action.settings.workspace ?? state.workspace,
         model: activeProviderOf(action.settings)?.model ?? DEFAULT_MODEL,
@@ -617,6 +762,135 @@ export function reducer(state: UiState, action: Action): UiState {
 
     case "dismiss-notice":
       return { ...state, notices: state.notices.filter((n) => n.id !== action.id) };
+
+    // ---- General 模式 ----
+
+    case "mode":
+      return { ...state, mode: action.mode, pendingModeSwitch: null };
+
+    case "library-ready":
+      return { ...state, libraryReady: action.ready };
+
+    case "files-loading":
+      return { ...state, filesLoading: action.loading };
+
+    case "files-loaded": {
+      const live = action.files.filter((f) => !f.deletedAt);
+      const trashFiles = action.files.filter((f) => !!f.deletedAt);
+      const byId = new Map(live.map((f) => [f.id, f]));
+      // 已打开 Tab: 刷新元数据 (保留 dirty/saving/工作表状态)
+      const openedFiles = state.openedFiles
+        .map((t) => {
+          const file = byId.get(t.file.id);
+          return file ? { ...t, file } : null;
+        })
+        .filter((t): t is OpenFileTab => t !== null);
+      const activeFileId =
+        state.activeFileId && openedFiles.some((t) => t.file.id === state.activeFileId)
+          ? state.activeFileId
+          : (openedFiles[0]?.file.id ?? null);
+      return { ...state, files: live, trashFiles, openedFiles, activeFileId, filesLoading: false };
+    }
+
+    case "file-opened": {
+      const existing = state.openedFiles.find((t) => t.file.id === action.file.id);
+      const openedFiles = existing
+        ? state.openedFiles.map((t) => (t.file.id === action.file.id ? { ...t, file: action.file } : t))
+        : [...state.openedFiles, tabOf(action.file)];
+      const selectionContext = state.selectionContext && state.selectionContext.fileId !== action.file.id ? null : state.selectionContext;
+      return { ...state, openedFiles, activeFileId: action.file.id, selectionContext };
+    }
+
+    case "file-closed": {
+      const idx = state.openedFiles.findIndex((t) => t.file.id === action.fileId);
+      const openedFiles = state.openedFiles.filter((t) => t.file.id !== action.fileId);
+      let activeFileId = state.activeFileId;
+      if (activeFileId === action.fileId) {
+        activeFileId = openedFiles[Math.min(Math.max(idx, 0), openedFiles.length - 1)]?.file.id ?? null;
+      }
+      const selectionContext = state.selectionContext?.fileId === action.fileId ? null : state.selectionContext;
+      return { ...state, openedFiles, activeFileId, selectionContext };
+    }
+
+    case "active-file": {
+      if (action.fileId === null) return { ...state, activeFileId: null, selectionContext: null };
+      const existing = state.openedFiles.find((t) => t.file.id === action.fileId);
+      if (!existing) {
+        const file = state.files.find((f) => f.id === action.fileId);
+        if (!file) return state;
+        return { ...state, openedFiles: [...state.openedFiles, tabOf(file)], activeFileId: file.id, selectionContext: null };
+      }
+      const selectionContext = state.selectionContext?.fileId === action.fileId ? state.selectionContext : null;
+      return { ...state, activeFileId: action.fileId, selectionContext };
+    }
+
+    case "file-updated": {
+      const file = action.file;
+      const files = state.files.some((f) => f.id === file.id) ? state.files.map((f) => (f.id === file.id ? file : f)) : state.files;
+      const openedFiles = state.openedFiles.map((t) => (t.file.id === file.id ? { ...t, file } : t));
+      // 内容产生新 revision → 旧选区失效 (不允许对旧版本选区继续操作)
+      const selectionContext = state.selectionContext?.fileId === file.id && state.selectionContext.revision !== file.revision ? null : state.selectionContext;
+      return { ...state, files, openedFiles, selectionContext };
+    }
+
+    case "file-dirty":
+      return {
+        ...state,
+        openedFiles: state.openedFiles.map((t) => (t.file.id === action.fileId ? { ...t, dirty: action.dirty } : t)),
+      };
+
+    case "file-saving":
+      return {
+        ...state,
+        openedFiles: state.openedFiles.map((t) => (t.file.id === action.fileId ? { ...t, saving: action.saving } : t)),
+      };
+
+    case "file-loading":
+      return {
+        ...state,
+        openedFiles: state.openedFiles.map((t) => (t.file.id === action.fileId ? { ...t, loading: action.loading } : t)),
+      };
+
+    case "tab-sheet":
+      return {
+        ...state,
+        openedFiles: state.openedFiles.map((t) =>
+          t.file.id === action.fileId ? { ...t, activeSheetId: action.sheetId, activeSheetName: action.sheetName } : t,
+        ),
+      };
+
+    case "general-layout":
+      return {
+        ...state,
+        layout: {
+          splitRatio: action.splitRatio !== undefined ? clampSplit(action.splitRatio) : state.layout.splitRatio,
+          chatCollapsed: action.chatCollapsed !== undefined ? action.chatCollapsed : state.layout.chatCollapsed,
+        },
+      };
+
+    case "selection":
+      return { ...state, selectionContext: action.selection };
+
+    case "general-restored": {
+      if (!action.state) {
+        return { ...state, missingFileIds: action.missing };
+      }
+      const { openedFiles, activeFileId } = rebuildTabs(state.files, action.state.openedFileIds, action.state.activeFileId, state.openedFiles);
+      return {
+        ...state,
+        openedFiles,
+        activeFileId,
+        layout: { splitRatio: clampSplit(action.state.splitRatio), chatCollapsed: action.state.chatCollapsed === true },
+        missingFileIds: action.missing,
+        selectionContext: null,
+      };
+    }
+
+    case "mode-switch-pending":
+      return { ...state, pendingModeSwitch: action.mode };
+
+    case "close-pending":
+      return { ...state, pendingCloseFileId: action.fileId };
   }
 }
 
@@ -624,9 +898,11 @@ export interface KiApp {
   state: UiState;
   send: (msg: unknown) => void;
   request: (type: string, extra?: Record<string, unknown>) => string;
+  /** 带响应的 RPC (等待内核 response; 超时 reject) */
+  requestAsync: <T = unknown>(type: string, extra?: Record<string, unknown>) => Promise<T>;
   confirm: (decision: ConfirmDecision) => void;
 
-  sendPrompt: (text: string) => void;
+  sendPrompt: (text: string, generalContext?: GeneralPromptContext) => void;
   interrupt: () => void;
   refreshSessions: () => void;
   newSession: () => void;
@@ -662,6 +938,40 @@ export interface KiApp {
   createWorkspace: () => Promise<void>;
   newSessionIn: (path: string) => void;
   deleteWorkspace: (path: string) => void;
+
+  // ---- General 模式 (文件库工作区) ----
+  /** 立即切换模式 (调用方已处理 dirty/运行中任务) */
+  setMode: (mode: AppMode) => void;
+  /** 带安全检查的模式切换 (运行中任务 / 未保存修改) */
+  requestModeSwitch: (mode: AppMode) => void;
+  resolveModeSwitch: (action: "save" | "discard" | "cancel") => Promise<void>;
+  refreshFiles: () => Promise<LibraryFile[]>;
+  importFiles: () => Promise<void>;
+  exportFile: (fileId: string) => Promise<void>;
+  createFile: (name: string, kind?: LibraryFileKind) => Promise<LibraryFile | null>;
+  renameFile: (fileId: string, name: string) => Promise<void>;
+  deleteFile: (fileId: string) => Promise<void>;
+  restoreFile: (fileId: string) => Promise<void>;
+  togglePinned: (fileId: string) => Promise<void>;
+  openFile: (fileId: string) => Promise<void>;
+  /** 关闭 Tab (dirty 时先弹确认) */
+  requestCloseFile: (fileId: string) => void;
+  resolveCloseFile: (action: "save" | "discard" | "cancel") => Promise<void>;
+  activateFile: (fileId: string) => void;
+  /** 文本编辑器草稿 (dirty 状态) */
+  setDraft: (fileId: string, content: string, revision: number) => void;
+  getDraft: (fileId: string) => FileDraft | null;
+  dropDraft: (fileId: string) => void;
+  saveTab: (fileId: string) => Promise<boolean>;
+  saveAllDrafts: () => Promise<boolean>;
+  discardAllDrafts: () => void;
+  hasDirty: () => boolean;
+  setSelection: (selection: SelectionContext | null) => void;
+  updateLayout: (patch: { splitRatio?: number; chatCollapsed?: boolean }) => void;
+  setTabSheet: (fileId: string, sheetId: string, sheetName: string) => void;
+  refreshTab: (fileId: string) => Promise<void>;
+  /** 回滚到历史 revision (旧内容写入新 revision, 历史不删除) */
+  revertTab: (fileId: string, toRevision: number) => Promise<void>;
 }
 
 export function useKiApp(): KiApp {
@@ -671,6 +981,11 @@ export function useKiApp(): KiApp {
   stateRef.current = state;
   const pendingResumeRef = useRef<string | null>(null);
   const pendingDeleteRef = useRef<string | null>(null);
+  /** 等 response 的请求 (requestAsync); 响应先匹配这里, 不当普通事件派发 */
+  const pendingResponsesRef = useRef(new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: number }>());
+  const asyncSeqRef = useRef(0);
+  const lastHelloModeRef = useRef<AppMode | null>(null);
+  const layoutTimerRef = useRef<number | null>(null);
 
   const send = useCallback((msg: unknown) => {
     void window.ki.send(msg);
@@ -682,6 +997,61 @@ export function useKiApp(): KiApp {
     return id;
   }, [send]);
 
+  const requestAsync = useCallback(
+    <T,>(type: string, extra: Record<string, unknown> = {}): Promise<T> => {
+      const id = `async-${++asyncSeqRef.current}`;
+      return new Promise<T>((resolve, reject) => {
+        const timer = window.setTimeout(() => {
+          pendingResponsesRef.current.delete(id);
+          reject(new Error(`请求超时: ${type}`));
+        }, 30_000);
+        pendingResponsesRef.current.set(id, { resolve: (v) => resolve(v as T), reject, timer });
+        send({ id, type, ...extra });
+      });
+    },
+    [send],
+  );
+
+  /** 拉取文件库列表 (含回收站; reducer 内拆分) */
+  const fetchFiles = useCallback(async (): Promise<LibraryFile[]> => {
+    dispatch({ type: "files-loading", loading: true });
+    try {
+      const data = await requestAsync<{ files?: LibraryFile[] }>("list_files", { includeDeleted: true });
+      const files = data?.files ?? [];
+      dispatch({ type: "files-loaded", files });
+      return files;
+    } catch (err) {
+      dispatch({ type: "files-loading", loading: false });
+      dispatch({ type: "notice", notice: notice("error", `读取文件库失败: ${err instanceof Error ? err.message : String(err)}`) });
+      return [];
+    }
+  }, [requestAsync]);
+
+  /** 恢复会话 (General 先拉文件列表, 再恢复 Tab/activeFile/布局) */
+  const restoreSession = useCallback(
+    async (target: string | "new" | null, mode: AppMode) => {
+      try {
+        if (mode === "general") await fetchFiles();
+        const data =
+          target === "new"
+            ? await requestAsync<Record<string, unknown>>("new_session", {})
+            : await requestAsync<Record<string, unknown>>("resume", target ? { sessionFile: target } : {});
+        if (data && typeof data === "object" && "session" in data) {
+          dispatch({ type: "response", msg: { id: "restore", type: "response", ok: true, data } as Response });
+        }
+        const general = (data as { general?: { state: GeneralWorkspaceState | null; missingFileIds?: string[] } } | undefined)
+          ?.general;
+        if (general) dispatch({ type: "general-restored", state: general.state, missing: general.missingFileIds ?? [] });
+      } catch (err) {
+        dispatch({
+          type: "notice",
+          notice: notice("error", `恢复会话失败: ${err instanceof Error ? err.message : String(err)}`),
+        });
+      }
+    },
+    [fetchFiles, requestAsync],
+  );
+
   useEffect(() => {
     let resumed = false;
     let prevStatus: KernelStatus = "starting";
@@ -689,20 +1059,33 @@ export function useKiApp(): KiApp {
     const unsubEvent = window.ki.onEvent((msg) => {
       const m = msg as { type: string; sessionFile?: string; id?: string; contextWindow?: number } & Record<string, unknown>;
       if (m.type === "hello") {
-        dispatch({ type: "hello", sessionFile: String(m.sessionFile ?? ""), trusted: m.trusted as boolean | undefined });
+        const helloMode: AppMode =
+          m.mode === "coding" ? "coding" : m.mode === "general" ? "general" : stateRef.current.mode;
+        const modeChanged = lastHelloModeRef.current !== null && lastHelloModeRef.current !== helloMode;
+        lastHelloModeRef.current = helloMode;
+        dispatch({
+          type: "hello",
+          sessionFile: String(m.sessionFile ?? ""),
+          trusted: m.trusted as boolean | undefined,
+          mode: helloMode,
+          libraryReady: m.libraryReady === true,
+        });
         dispatch({ type: "hello-meta", contextWindow: m.contextWindow });
-        if (!resumed || pendingResumeRef.current) {
-          // 工作空间切换后: 恢复目标会话 / 开新会话; 首次启动: 默认恢复最近会话
-          const target = pendingResumeRef.current;
+        const target = pendingResumeRef.current;
+        const forceRestore = !resumed || target !== null || modeChanged;
+        if (forceRestore) {
+          // 模式/工作空间切换后: 恢复目标模式会话; 首次启动: 恢复该模式最近会话
           pendingResumeRef.current = null;
           dispatch({ type: "workspace-switched" });
-          if (target === "new") request("new_session");
-          else request("resume", target ? { sessionFile: target } : {});
+          void restoreSession(target, helloMode);
           request("list_sessions");
           request("list_workspaces");
           request("list_skills");
           request("list_mcp");
           resumed = true;
+        } else if (helloMode === "general") {
+          // 内核重启后的普通 hello: 刷新文件列表 (库可能被其他入口修改)
+          void fetchFiles();
         }
         // 切换完成后删除旧工作空间 (RPC 保护: 不允许删活动空间)
         if (pendingDeleteRef.current) {
@@ -714,6 +1097,16 @@ export function useKiApp(): KiApp {
         return;
       }
       if (m.type === "response") {
+        // 先匹配主进程/渲染层发起的待响应请求 (不当普通事件展示)
+        const pendingEntry = m.id ? pendingResponsesRef.current.get(m.id) : undefined;
+        if (pendingEntry) {
+          pendingResponsesRef.current.delete(m.id!);
+          window.clearTimeout(pendingEntry.timer);
+          const res = m as unknown as Response;
+          if (res.ok) pendingEntry.resolve(res.data);
+          else pendingEntry.reject(new Error(res.error.message));
+          return;
+        }
         dispatch({ type: "response", msg: m as unknown as Response });
         return;
       }
@@ -744,7 +1137,7 @@ export function useKiApp(): KiApp {
       unsubEvent();
       unsubStatus();
     };
-  }, [request, send]);
+  }, [fetchFiles, request, restoreSession]);
 
   const confirm = useCallback(
     (decision: ConfirmDecision) => {
@@ -760,9 +1153,9 @@ export function useKiApp(): KiApp {
 
   /** 计划确认: 发送 RPC 并清除计划卡片 (拒绝同样清除, 内核终止本轮) */
   const sendPrompt = useCallback(
-    (text: string) => {
+    (text: string, generalContext?: GeneralPromptContext) => {
       dispatch({ type: "local-user-msg", text });
-      request("prompt", { text });
+      request("prompt", { text, ...(generalContext ? { generalContext } : {}) });
     },
     [request, dispatch],
   );
@@ -965,5 +1358,411 @@ export function useKiApp(): KiApp {
     [switchWorkspace, request, refreshWorkspaces, refreshSettings],
   );
 
-  return { state, send, request, confirm, sendPrompt, interrupt, refreshSessions, newSession, resumeSession, deleteSession, setAutoApprove, dismissNotice, toggleSettings, refreshSettings, setThinking, invokeSkill, compact, openPanel, notify, setActiveProvider, saveProviders, saveMcpServers, reconnectMcp, setCodemode, setWorkspaceTrust, refreshWorkspaces, switchWorkspace, createWorkspace, newSessionIn, deleteWorkspace };
+  // ============ General 模式 (文件库工作区) ============
+
+  /** 立即切换模式 (调用方已处理 dirty / 运行中任务) */
+  const applyMode = useCallback((next: AppMode) => {
+    dispatch({ type: "mode", mode: next });
+    dispatch({ type: "mode-switch-pending", mode: null });
+    void window.ki
+      .setMode(next)
+      .then(() => window.ki.getSettings())
+      .then((s) => dispatch({ type: "settings-loaded", settings: s }))
+      .catch((err) => {
+        dispatch({ type: "notice", notice: notice("error", `切换模式失败: ${err instanceof Error ? err.message : String(err)}`) });
+      });
+  }, []);
+
+  const hasDirty = useCallback(() => drafts.size > 0, []);
+
+  const setDraft = useCallback((fileId: string, content: string, revision: number) => {
+    const prev = drafts.get(fileId);
+    if (prev && prev.content === content) return;
+    drafts.set(fileId, { content, revision });
+    dispatch({ type: "file-dirty", fileId, dirty: true });
+    void window.ki.setDirtyCount(dirtyCount());
+  }, []);
+
+  const dropDraft = useCallback((fileId: string) => {
+    if (!drafts.delete(fileId)) return;
+    dispatch({ type: "file-dirty", fileId, dirty: false });
+    void window.ki.setDirtyCount(dirtyCount());
+  }, []);
+
+  const getDraft = useCallback((fileId: string): FileDraft | null => {
+    const draft = drafts.get(fileId);
+    return draft ? { ...draft } : null;
+  }, []);
+
+  const saveTab = useCallback(
+    async (fileId: string): Promise<boolean> => {
+      const draft = drafts.get(fileId);
+      if (!draft) return true;
+      dispatch({ type: "file-saving", fileId, saving: true });
+      try {
+        const data = await requestAsync<{ file?: LibraryFile }>("save_file_content", {
+          fileId,
+          content: draft.content,
+          expectedRevision: draft.revision,
+        });
+        if (data?.file) dispatch({ type: "file-updated", file: data.file });
+        drafts.delete(fileId);
+        dispatch({ type: "file-dirty", fileId, dirty: false });
+        void window.ki.setDirtyCount(dirtyCount());
+        return true;
+      } catch (err) {
+        // 保留草稿 (dirty) — 版本冲突时先重新打开文件
+        dispatch({
+          type: "notice",
+          notice: notice("error", `保存失败: ${err instanceof Error ? err.message : String(err)}`),
+        });
+        return false;
+      } finally {
+        dispatch({ type: "file-saving", fileId, saving: false });
+      }
+    },
+    [requestAsync],
+  );
+
+  const saveAllDrafts = useCallback(async (): Promise<boolean> => {
+    let ok = true;
+    for (const fileId of [...drafts.keys()]) {
+      if (!(await saveTab(fileId))) ok = false;
+    }
+    return ok;
+  }, [saveTab]);
+
+  const discardAllDrafts = useCallback(() => {
+    for (const fileId of [...drafts.keys()]) dispatch({ type: "file-dirty", fileId, dirty: false });
+    drafts.clear();
+    void window.ki.setDirtyCount(0);
+  }, []);
+
+  const requestModeSwitch = useCallback(
+    (next: AppMode) => {
+      if (next === stateRef.current.mode) return;
+      if (stateRef.current.busy) {
+        dispatch({ type: "notice", notice: notice("info", "当前任务正在运行，请先停止再切换模式") });
+        return;
+      }
+      if (drafts.size > 0) {
+        dispatch({ type: "mode-switch-pending", mode: next });
+        return;
+      }
+      applyMode(next);
+    },
+    [applyMode],
+  );
+
+  const resolveModeSwitch = useCallback(
+    async (action: "save" | "discard" | "cancel") => {
+      const target = stateRef.current.pendingModeSwitch;
+      if (!target) return;
+      if (action === "cancel") {
+        dispatch({ type: "mode-switch-pending", mode: null });
+        return;
+      }
+      if (action === "discard") {
+        discardAllDrafts();
+        applyMode(target);
+        return;
+      }
+      if (await saveAllDrafts()) applyMode(target);
+    },
+    [applyMode, discardAllDrafts, saveAllDrafts],
+  );
+
+  const refreshFiles = useCallback(() => fetchFiles(), [fetchFiles]);
+
+  const openFile = useCallback(
+    async (fileId: string) => {
+      try {
+        await requestAsync("mark_opened", { fileId });
+        const data = await requestAsync<{ file?: LibraryFile }>("get_file", { fileId });
+        if (!data?.file) throw new Error("文件不存在");
+        dispatch({ type: "file-opened", file: data.file });
+        const ids = stateRef.current.openedFiles.map((t) => t.file.id);
+        if (!ids.includes(fileId)) ids.push(fileId);
+        request("set_open_files", { fileIds: ids });
+        request("set_active_file", { fileId });
+      } catch (err) {
+        dispatch({ type: "notice", notice: notice("error", `打开文件失败: ${err instanceof Error ? err.message : String(err)}`) });
+      }
+    },
+    [requestAsync, request],
+  );
+
+  /** 真正关闭 Tab (不检查 dirty) + 同步会话绑定 */
+  const closeNow = useCallback(
+    (fileId: string) => {
+      const ids = stateRef.current.openedFiles.filter((t) => t.file.id !== fileId).map((t) => t.file.id);
+      const currentActive = stateRef.current.activeFileId;
+      dispatch({ type: "file-closed", fileId });
+      request("set_open_files", { fileIds: ids });
+      request("set_active_file", { fileId: currentActive === fileId ? (ids[0] ?? null) : currentActive });
+    },
+    [request],
+  );
+
+  const requestCloseFile = useCallback(
+    (fileId: string) => {
+      const tab = stateRef.current.openedFiles.find((t) => t.file.id === fileId);
+      if (tab?.dirty || drafts.has(fileId)) {
+        dispatch({ type: "close-pending", fileId });
+        return;
+      }
+      closeNow(fileId);
+    },
+    [closeNow],
+  );
+
+  const resolveCloseFile = useCallback(
+    async (action: "save" | "discard" | "cancel") => {
+      const fileId = stateRef.current.pendingCloseFileId;
+      if (!fileId) return;
+      if (action === "cancel") {
+        dispatch({ type: "close-pending", fileId: null });
+        return;
+      }
+      if (action === "save" && !(await saveTab(fileId))) return;
+      if (action === "discard") dropDraft(fileId);
+      dispatch({ type: "close-pending", fileId: null });
+      closeNow(fileId);
+    },
+    [closeNow, dropDraft, saveTab],
+  );
+
+  const activateFile = useCallback(
+    (fileId: string) => {
+      dispatch({ type: "active-file", fileId });
+      const tab = stateRef.current.openedFiles.find((t) => t.file.id === fileId);
+      request("set_active_file", {
+        fileId,
+        ...(tab?.activeSheetId ? { sheetId: tab.activeSheetId } : {}),
+        ...(tab?.activeSheetName ? { sheetName: tab.activeSheetName } : {}),
+      });
+    },
+    [request],
+  );
+
+  const setSelection = useCallback((selection: SelectionContext | null) => {
+    if (selection && selection.fileId !== stateRef.current.activeFileId) return;
+    dispatch({ type: "selection", selection });
+  }, []);
+
+  const updateLayout = useCallback(
+    (patch: { splitRatio?: number; chatCollapsed?: boolean }) => {
+      dispatch({ type: "general-layout", ...patch });
+      if (layoutTimerRef.current !== null) window.clearTimeout(layoutTimerRef.current);
+      layoutTimerRef.current = window.setTimeout(() => {
+        const l = stateRef.current.layout;
+        request("set_workspace_layout", { splitRatio: l.splitRatio, chatCollapsed: l.chatCollapsed });
+      }, 350);
+    },
+    [request],
+  );
+
+  const setTabSheet = useCallback(
+    (fileId: string, sheetId: string, sheetName: string) => {
+      dispatch({ type: "tab-sheet", fileId, sheetId, sheetName });
+      request("set_active_file", { fileId, sheetId, sheetName });
+    },
+    [request],
+  );
+
+  const refreshTab = useCallback(
+    async (fileId: string) => {
+      try {
+        const data = await requestAsync<{ file?: LibraryFile }>("get_file", { fileId });
+        if (data?.file) dispatch({ type: "file-updated", file: data.file });
+      } catch {
+        /* 忽略: 下次刷新列表会同步 */
+      }
+    },
+    [requestAsync],
+  );
+
+  /** 回滚到历史 revision (旧内容写入新 revision; 历史版本仍可再恢复) */
+  const revertTab = useCallback(
+    async (fileId: string, toRevision: number) => {
+      try {
+        const data = await requestAsync<{ file?: LibraryFile }>("revert_file", { fileId, toRevision });
+        if (data?.file) {
+          dispatch({ type: "file-updated", file: data.file });
+          await fetchFiles();
+          dispatch({
+            type: "notice",
+            notice: notice("info", `已恢复到 revision ${toRevision} (新版本 revision ${data.file.revision})`),
+          });
+        }
+      } catch (err) {
+        dispatch({
+          type: "notice",
+          notice: notice("error", `恢复历史版本失败: ${err instanceof Error ? err.message : String(err)}`),
+        });
+      }
+    },
+    [fetchFiles, requestAsync],
+  );
+
+  const importFiles = useCallback(async () => {
+    try {
+      const files = await window.ki.importFiles();
+      if (!files) return; // 取消
+      await fetchFiles();
+      for (const f of files) dispatch({ type: "file-opened", file: f });
+      if (files[0]) {
+        void openFile(files[0].id);
+        dispatch({ type: "notice", notice: notice("info", `已导入 ${files.length} 个文件到 KI 文件库`) });
+      }
+    } catch (err) {
+      dispatch({ type: "notice", notice: notice("error", `导入失败: ${err instanceof Error ? err.message : String(err)}`) });
+    }
+  }, [fetchFiles, openFile]);
+
+  const exportFile = useCallback(
+    async (fileId: string) => {
+      try {
+        const ok = await window.ki.exportFile(fileId);
+        if (ok) dispatch({ type: "notice", notice: notice("info", "已导出到选定位置") });
+      } catch (err) {
+        dispatch({ type: "notice", notice: notice("error", `导出失败: ${err instanceof Error ? err.message : String(err)}`) });
+      }
+    },
+    [],
+  );
+
+  const createFile = useCallback(
+    async (name: string, kind?: LibraryFileKind): Promise<LibraryFile | null> => {
+      try {
+        const data = await requestAsync<{ file?: LibraryFile }>("create_file", { name, ...(kind ? { kind } : {}) });
+        if (data?.file) {
+          await fetchFiles();
+          dispatch({ type: "file-opened", file: data.file });
+          const ids = stateRef.current.openedFiles.map((t) => t.file.id);
+          if (!ids.includes(data.file.id)) ids.push(data.file.id);
+          request("set_open_files", { fileIds: ids });
+          request("set_active_file", { fileId: data.file.id });
+          return data.file;
+        }
+      } catch (err) {
+        dispatch({ type: "notice", notice: notice("error", `新建失败: ${err instanceof Error ? err.message : String(err)}`) });
+      }
+      return null;
+    },
+    [fetchFiles, requestAsync, request],
+  );
+
+  const renameFile = useCallback(
+    async (fileId: string, name: string) => {
+      try {
+        const data = await requestAsync<{ file?: LibraryFile }>("rename_file", { fileId, name });
+        if (data?.file) dispatch({ type: "file-updated", file: data.file });
+        await fetchFiles();
+      } catch (err) {
+        dispatch({ type: "notice", notice: notice("error", `重命名失败: ${err instanceof Error ? err.message : String(err)}`) });
+      }
+    },
+    [fetchFiles, requestAsync],
+  );
+
+  const deleteFile = useCallback(
+    async (fileId: string) => {
+      try {
+        await requestAsync("delete_file", { fileId });
+        await fetchFiles();
+        if (stateRef.current.openedFiles.some((t) => t.file.id === fileId)) closeNow(fileId);
+        dispatch({ type: "notice", notice: notice("info", "已移入回收站 (可在首页回收站恢复)") });
+      } catch (err) {
+        dispatch({ type: "notice", notice: notice("error", `删除失败: ${err instanceof Error ? err.message : String(err)}`) });
+      }
+    },
+    [closeNow, fetchFiles, requestAsync],
+  );
+
+  const restoreFile = useCallback(
+    async (fileId: string) => {
+      try {
+        await requestAsync("restore_file", { fileId });
+        await fetchFiles();
+      } catch (err) {
+        dispatch({ type: "notice", notice: notice("error", `恢复失败: ${err instanceof Error ? err.message : String(err)}`) });
+      }
+    },
+    [fetchFiles, requestAsync],
+  );
+
+  const togglePinned = useCallback(
+    async (fileId: string, pinned?: boolean) => {
+      const current = stateRef.current.files.find((f) => f.id === fileId)?.pinned === true;
+      try {
+        await requestAsync("set_pinned", { fileId, pinned: pinned ?? !current });
+        await fetchFiles();
+      } catch (err) {
+        dispatch({ type: "notice", notice: notice("error", `更新收藏失败: ${err instanceof Error ? err.message : String(err)}`) });
+      }
+    },
+    [fetchFiles, requestAsync],
+  );
+
+  return {
+    state,
+    send,
+    request,
+    requestAsync,
+    confirm,
+    sendPrompt,
+    interrupt,
+    refreshSessions,
+    newSession,
+    resumeSession,
+    deleteSession,
+    setAutoApprove,
+    dismissNotice,
+    toggleSettings,
+    refreshSettings,
+    setThinking,
+    invokeSkill,
+    compact,
+    openPanel,
+    notify,
+    setActiveProvider,
+    saveProviders,
+    saveMcpServers,
+    reconnectMcp,
+    setCodemode,
+    setWorkspaceTrust,
+    refreshWorkspaces,
+    switchWorkspace,
+    createWorkspace,
+    newSessionIn,
+    deleteWorkspace,
+    setMode: applyMode,
+    requestModeSwitch,
+    resolveModeSwitch,
+    refreshFiles,
+    importFiles,
+    exportFile,
+    createFile,
+    renameFile,
+    deleteFile,
+    restoreFile,
+    togglePinned,
+    openFile,
+    requestCloseFile,
+    resolveCloseFile,
+    activateFile,
+    setDraft,
+    getDraft,
+    dropDraft,
+    saveTab,
+    saveAllDrafts,
+    discardAllDrafts,
+    hasDirty,
+    setSelection,
+    updateLayout,
+    setTabSheet,
+    refreshTab,
+    revertTab,
+  };
 }

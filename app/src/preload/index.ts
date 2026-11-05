@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { KiBridge, KernelStatus } from "../shared/bridge.js";
+import type { AppMode, LibraryFile } from "@ki/shared";
 
 /**
  * preload: contextBridge 暴露 window.ki — 渲染进程与主进程/内核的唯一通道。
@@ -24,6 +25,12 @@ const bridge: KiBridge = {
   pickWorkspace: () => ipcRenderer.invoke("workspace:pick"),
   switchWorkspace: (path) => ipcRenderer.invoke("workspace:switch", path),
   setWorkspaceTrust: (path, trusted) => ipcRenderer.invoke("workspace:trust", path, trusted),
+  setMode: (mode: AppMode) => ipcRenderer.invoke("mode:set", mode),
+  importFiles: () => ipcRenderer.invoke("library:import") as Promise<LibraryFile[] | null>,
+  exportFile: (fileId: string) => ipcRenderer.invoke("library:export", fileId) as Promise<boolean>,
+  getFileContentUrl: (fileId: string, revision: number) =>
+    ipcRenderer.invoke("library:content-url", fileId, revision) as Promise<string | null>,
+  setDirtyCount: (count: number) => ipcRenderer.invoke("general:dirty", count),
 };
 
 contextBridge.exposeInMainWorld("ki", bridge);

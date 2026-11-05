@@ -411,6 +411,11 @@ export function SettingsPage({ app }: { app: KiApp }) {
       </header>
 
       <div className="settings-body">
+        {state.mode === "general" && (
+          <p className="settings-hint">
+            通用模式使用模型配置；MCP 服务器与代码模式属于 Coding 模式，在此处修改不会在通用模式生效。
+          </p>
+        )}
         <section className="settings-section">
           <h2>模型配置</h2>
           {providers.length === 0 && <p className="settings-hint">还没有配置 — 点击下方「添加配置」开始。</p>}

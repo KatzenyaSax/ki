@@ -1,4 +1,4 @@
-import type { ContextSource, FileChange, ToolName } from "@ki/shared";
+import type { ContextSource, FileChange, GeneralPromptContext, ToolName } from "@ki/shared";
 
 /** 工具层: 每个工具 = {name, schema, execute} (ARCHITECTURE.md) */
 
@@ -21,6 +21,8 @@ export interface ToolContext {
   /** 所属轮次/助手消息 (codemode 子事件转发用; 顶层工具一般不需要) */
   turnId?: string;
   messageId?: string;
+  /** General 模式: 本轮冻结的上下文快照 (fileId/工作表/选区); coding 模式为 undefined */
+  generalContext?: GeneralPromptContext | null;
 }
 
 export interface Tool {

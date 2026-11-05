@@ -15,7 +15,7 @@ const DEBUG = 9339;
 fs.mkdirSync(path.join(tmpHome, ".ki"), { recursive: true });
 fs.writeFileSync(
   path.join(tmpHome, ".ki", "settings.json"),
-  JSON.stringify({ workspace: tmpWs, providers: [{ id: "p1", name: "Smoke", apiKey: "k", model: "claude-sonnet-4-5" }], activeProviderId: "p1", workspaceTrust: { [tmpWs]: true } }, null, 2),
+  JSON.stringify({ mode: "coding", workspace: tmpWs, providers: [{ id: "p1", name: "Smoke", apiKey: "k", model: "claude-sonnet-4-5" }], activeProviderId: "p1", workspaceTrust: { [tmpWs]: true } }, null, 2),
 );
 
 const proc = spawn(path.join(ROOT, "node_modules", "electron", "dist", "electron.exe"), [path.join(ROOT, "app"), `--remote-debugging-port=${DEBUG}`], {

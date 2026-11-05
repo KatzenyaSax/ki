@@ -25,6 +25,15 @@ const READ_PATH_TOOLS = new Set(["read", "grep", "find", "ls"]);
 /** 以 path 参数写文件系统的写类工具 */
 const WRITE_PATH_TOOLS = new Set(["write", "edit"]);
 
+/**
+ * General 模式: Library 工具的权限分类必须显式登记。
+ * 这些工具只接受 fileId (不接收路径), 越界由 LibraryService 自己拦;
+ * 若出现未登记的同前缀工具, 保守归为 sensitive (不允许默认放行)。
+ */
+const GENERAL_READ_TOOLS = new Set(["library_list", "library_search", "file_read", "document_read", "spreadsheet_read"]);
+const GENERAL_WRITE_TOOLS = new Set(["file_create", "document_edit", "spreadsheet_edit"]);
+const GENERAL_PREFIXES = ["library_", "file_", "document_", "spreadsheet_"];
+
 export interface SecurityAssessmentInput {
   toolName: string;
   /** 工具自身声明 (函数形式已求值); 秘密路径 read 的例外由此上浮为 sensitive */
@@ -93,8 +102,14 @@ export function assessToolCall(input: SecurityAssessmentInput): SecurityAssessme
     if (risk.outside) addReason("outside");
   }
 
+  // ---- General 模式 (Library): 按显式登记的能力分类; 未登记的同前缀工具 → sensitive ----
+  const looksGeneral = GENERAL_PREFIXES.some((pre) => name.startsWith(pre));
+  if (looksGeneral && !GENERAL_READ_TOOLS.has(name) && !GENERAL_WRITE_TOOLS.has(name)) {
+    addReason("outside");
+  }
+
   // ---- 上下文污染: 仅写类命中 (读类保持静默; 弹窗携带来源提示) ----
-  const writeClass = name === "subagent" || !input.isReadOnly;
+  const writeClass = GENERAL_WRITE_TOOLS.has(name) || name === "subagent" || (!GENERAL_READ_TOOLS.has(name) && !input.isReadOnly);
   if (writeClass && input.contaminated) addReason("contaminated");
 
   let access: ToolAccess;

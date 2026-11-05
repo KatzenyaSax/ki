@@ -1,4 +1,4 @@
-import type { McpServerConfig, ThinkingLevel } from "@ki/shared";
+import type { AppMode, LibraryFile, McpServerConfig, ThinkingLevel } from "@ki/shared";
 
 /**
  * 渲染进程 ↔ 主进程 桥接类型 (preload contextBridge 暴露 window.ki)。
@@ -19,6 +19,8 @@ export interface ProviderConfig {
 }
 
 export interface KiSettings {
+  /** 应用模式 (缺省 general; 老用户原 workspace 保留) */
+  mode?: AppMode;
   /** 模型配置列表 (v2: 多配置切换) */
   providers?: ProviderConfig[];
   /** 当前使用的配置 id */
@@ -66,4 +68,15 @@ export interface KiBridge {
   switchWorkspace(path: string): Promise<void>;
   /** 设置工作空间信任 (v3-0003): 保存并重启内核 (项目配置注入与否随之变化) */
   setWorkspaceTrust(path: string, trusted: boolean): Promise<void>;
+  // ---- General 模式 (文件库) ----
+  /** 切换应用模式 (保存设置 + 重启内核; 调用前渲染层应处理未保存修改) */
+  setMode(mode: AppMode): Promise<AppMode>;
+  /** 打开原生文件选择器并导入到 KI 文件库; 取消返回 null */
+  importFiles(): Promise<LibraryFile[] | null>;
+  /** 导出到用户选择的保存位置; 取消/失败返回 false */
+  exportFile(fileId: string): Promise<boolean>;
+  /** 只读内容 URL: ki-library://content/<fileId>/<revision> */
+  getFileContentUrl(fileId: string, revision: number): Promise<string | null>;
+  /** 报告未保存修改数量 (主进程退出确认用) */
+  setDirtyCount(count: number): Promise<void>;
 }

@@ -2,7 +2,18 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
-import type { ContextSource, FileChange, SessionInfo, SessionMessage, SessionToolCall, ToolName, Usage, WorkspaceSummary } from "@ki/shared";
+import type {
+  ContextSource,
+  FileChange,
+  GeneralPromptContext,
+  GeneralWorkspaceState,
+  SessionInfo,
+  SessionMessage,
+  SessionToolCall,
+  ToolName,
+  Usage,
+  WorkspaceSummary,
+} from "@ki/shared";
 import { newId } from "../util/misc.js";
 import { type FileIndex, formatFileIndex, isEmptyFileIndex } from "../context/file-index.js";
 
@@ -13,7 +24,7 @@ import { type FileIndex, formatFileIndex, isEmptyFileIndex } from "../context/fi
 
 export type SessionEntry =
   | { id: string; parentId?: string; ts: number; kind: "meta"; title: string }
-  | { id: string; parentId?: string; ts: number; kind: "user"; text: string }
+  | { id: string; parentId?: string; ts: number; kind: "user"; text: string; generalContext?: GeneralPromptContext }
   | {
       id: string;
       parentId?: string;
@@ -64,7 +75,18 @@ export type SessionEntry =
   // 上下文污染登记 (v3-0003): 引入不可信外部内容的操作 (web/MCP/出界 read/未信任项目文档)
   | { id: string; parentId?: string; ts: number; kind: "taint"; sources: ContextSource[] }
   // 旧格式兼容: 单条摘要 (重放时映射为 view_state)
-  | { id: string; parentId?: string; ts: number; kind: "summary"; text: string; from: number };
+  | { id: string; parentId?: string; ts: number; kind: "summary"; text: string; from: number }
+  /**
+   * General 工作区状态 (单一权威 entry): 已打开文件 / activeFile / 分栏布局。
+   * Coding 会话不写这个 entry; 两模式互不混淆。
+   */
+  | {
+      id: string;
+      parentId?: string;
+      ts: number;
+      kind: "general_workspace_state";
+      state: GeneralWorkspaceState;
+    };
 
 const placeholderFor = (tc: SessionToolCall): string => {
   const p = (tc.params ?? {}) as Record<string, unknown>;
@@ -97,6 +119,8 @@ export class Session {
   };
   /** 上下文污染来源 (去重累积; 持久化, 重放后污染状态不丢失) */
   private taintSources: ContextSource[] = [];
+  /** General 工作区状态 (最后一条 entry 生效; Coding 会话为 null) */
+  private generalState: GeneralWorkspaceState | null = null;
 
   private constructor(
     sessionFile: string,
@@ -142,8 +166,8 @@ export class Session {
 
   // ---- 写入 ----
 
-  appendUser(text: string, id = newId()): SessionMessage {
-    const entry: SessionEntry = { id, ts: Date.now(), kind: "user", text };
+  appendUser(text: string, id = newId(), generalContext?: GeneralPromptContext): SessionMessage {
+    const entry: SessionEntry = { id, ts: Date.now(), kind: "user", text, ...(generalContext ? { generalContext } : {}) };
     this.#append(entry);
     return this.messages.at(-1)!;
   }
@@ -237,6 +261,19 @@ export class Session {
   /** 是否已有压缩视图 (归档或驱逐) */
   hasViewState(): boolean {
     return this.viewState.archives.length > 0 || this.viewState.evictBefore > 0;
+  }
+
+  // ---- General 工作区状态 ----
+
+  /** 保存 General 工作区状态 (打开文件/activeFile/布局); 单一权威 entry */
+  setGeneralState(state: GeneralWorkspaceState): void {
+    this.generalState = state;
+    const entry: SessionEntry = { id: newId(), ts: Date.now(), kind: "general_workspace_state", state };
+    this.#append(entry);
+  }
+
+  getGeneralState(): GeneralWorkspaceState | null {
+    return this.generalState ? structuredClone(this.generalState) : null;
   }
 
   // ---- 上下文污染 (v3-0003) ----
@@ -342,7 +379,13 @@ export class Session {
   #apply(entry: SessionEntry): void {
     switch (entry.kind) {
       case "user": {
-        this.messages.push({ id: entry.id, role: "user", text: entry.text, ts: entry.ts });
+        this.messages.push({
+          id: entry.id,
+          role: "user",
+          text: entry.text,
+          ts: entry.ts,
+          ...(entry.generalContext ? { generalContext: entry.generalContext } : {}),
+        });
         break;
       }
       case "assistant": {
@@ -406,6 +449,10 @@ export class Session {
         };
         break;
       }
+      case "general_workspace_state": {
+        this.generalState = entry.state; // 最后一条生效
+        break;
+      }
     }
   }
 }
@@ -438,6 +485,18 @@ export class SessionManager {
     if (!fs.existsSync(marker) || fs.readFileSync(marker, "utf8").trim() !== resolved) {
       fs.writeFileSync(marker, resolved, "utf8");
     }
+    return new SessionManager(dir);
+  }
+
+  /**
+   * General 模式会话目录: <root>/general (与所有 Coding 工作空间隔离)。
+   * 不写 .workspace 标记 —— 它不是伪造的工作空间。
+   */
+  static forGeneral(): SessionManager {
+    const dir = path.join(sessionsRoot(), "general");
+    fs.mkdirSync(dir, { recursive: true });
+    const marker = path.join(dir, ".general");
+    if (!fs.existsSync(marker)) fs.writeFileSync(marker, "general", "utf8");
     return new SessionManager(dir);
   }
 

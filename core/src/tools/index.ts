@@ -45,6 +45,23 @@ export function summarizeToolCall(tool: ToolName, params: unknown): string {
       const first = lines.find((l) => l.trim())?.trim() ?? "";
       return `运行代码（${lines.length} 行）: ${first.slice(0, 80)}`;
     }
+    // ---- General 模式 (文件库) ----
+    case "library_list":
+      return "查看文件库";
+    case "library_search":
+      return `搜索文件: ${String(p.query ?? "")}`;
+    case "file_read":
+      return `读取文件 ${String(p.fileId ?? "(当前文件)")}`;
+    case "file_create":
+      return `创建文件 ${String(p.name ?? "")}`;
+    case "document_read":
+      return `读取文档 ${String(p.keyword ? `(关键词 ${p.keyword})` : String(p.fileId ?? "(当前文件)"))}`;
+    case "document_edit":
+      return `修改文档 ${String(p.fileId ?? "(当前文件)")} (${Array.isArray(p.operations) ? p.operations.length : 0} 处)`;
+    case "spreadsheet_read":
+      return `读取表格 ${String(p.range ?? "摘要")}`;
+    case "spreadsheet_edit":
+      return `修改表格 ${String(p.fileId ?? "(当前文件)")} (${Array.isArray(p.operations) ? p.operations.length : 0} 处)`;
     default:
       // MCP 工具: mcp__server__tool
       if (String(tool).startsWith("mcp__")) {

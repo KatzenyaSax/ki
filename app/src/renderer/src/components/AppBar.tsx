@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { KiApp } from "../state.js";
 import { Icon } from "./Icon.js";
+import { ModeSwitcher } from "./ModeSwitcher.js";
 import { basename, closePopover, copyText } from "../utils.js";
 
 /**
@@ -69,6 +70,8 @@ export function AppBar({ app }: { app: KiApp }) {
       </details>
 
       <div className="app-bar-spacer" />
+
+      <ModeSwitcher app={app} />
 
       {state.workspace && (
         <button

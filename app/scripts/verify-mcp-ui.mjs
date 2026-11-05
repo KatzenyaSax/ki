@@ -119,7 +119,8 @@ async function main() {
     path.join(tmpHome, ".ki", "settings.json"),
     JSON.stringify(
       {
-        workspace: tmpWs,
+        mode: "coding",
+  workspace: tmpWs,
         providers: [{ id: "p1", name: "Smoke", apiKey: "test-key-not-used", model: "claude-sonnet-4-5" }],
         activeProviderId: "p1",
         mcpServers: [

@@ -3,8 +3,9 @@ import path from "node:path";
 import fs from "node:fs";
 import os from "node:os";
 import { KernelHost } from "./kernel-host.js";
+import { installLibraryProtocol, libraryContentUrl, registerLibraryScheme } from "./library-protocol.js";
 import type { KiSettings, KernelStatus, ProviderConfig } from "../shared/bridge.js";
-import type { McpServerConfig } from "@ki/shared";
+import type { AppMode, LibraryFile, McpServerConfig } from "@ki/shared";
 
 /**
  * Electron 主进程: 窗口 + 内核子进程托管 + IPC 桥。
@@ -13,6 +14,9 @@ import type { McpServerConfig } from "@ki/shared";
 
 /** ki 配置根目录: 默认 ~/.ki (KI_HOME 可覆盖, 供验收脚本/测试隔离环境) */
 const kiHome = (): string => process.env.KI_HOME ?? path.join(os.homedir(), ".ki");
+
+/** KI 文件库根目录 (General 模式唯一的文件存储位置; 不在 UI 暴露) */
+const libraryRoot = (): string => path.join(kiHome(), "library");
 
 const settingsFile = (): string => path.join(kiHome(), "settings.json");
 
@@ -76,6 +80,11 @@ function loadSettings(): KiSettings {
     s = { ...s, workspaceTrust: { ...(s.workspaceTrust ?? {}), [s.workspace]: true } };
     saveSettings(s);
   }
+  // 迁移: 缺少 mode 的老设置 → 默认进入通用模式 (原 workspace 保留, 切回 Coding 时恢复)
+  if (s.mode !== "general" && s.mode !== "coding") {
+    s = { ...s, mode: "general" };
+    saveSettings(s);
+  }
   return s;
 }
 
@@ -87,9 +96,18 @@ function saveSettings(s: KiSettings): void {
 // 移除原生菜单栏 (File/Edit/View...), 桌面工具不需要通用窗口操作
 Menu.setApplicationMenu(null);
 
+// ki-library:// 只读内容协议 (必须在 app ready 之前注册 scheme 权限)
+registerLibraryScheme();
+
 let win: BrowserWindow | null = null;
 let workspace: string | null = loadSettings().workspace ?? null;
-console.log(`[ki-main] 启动: workspace=${workspace ?? "(无)"} appPath=${app.getAppPath()}`);
+/** 当前应用模式 (general = 文件库工作台 / coding = workspace 开发) */
+let mode: AppMode = loadSettings().mode === "coding" ? "coding" : "general";
+/** 未保存修改数量 (渲染层上报): 关闭窗口时用于安全确认 */
+let dirtyCount = 0;
+/** 用户已在退出确认中选择"放弃修改" */
+let allowClose = false;
+console.log(`[ki-main] 启动: mode=${mode} workspace=${workspace ?? "(无)"} appPath=${app.getAppPath()}`);
 
 // ---- 内核事件缓冲 ----
 // 启动竞态: 内核 hello 常早于渲染进程订阅就绪 (dev 模式下 vite 加载更慢),
@@ -115,11 +133,30 @@ const host = new KernelHost({
 });
 
 function startKernel(): void {
-  if (!workspace) return; // 尚无工作目录时不启动内核
   const s = loadSettings();
   const p: Partial<ProviderConfig> = activeProvider(s) ?? {};
   writeMcpConfig(s.mcpServers); // 内核 --mcp-config 读取 (首启也保证文件存在)
+  if (mode === "general") {
+    // General: 无 workspace 也能启动; 内核使用独立会话目录与文件库根目录
+    host.start({
+      appMode: "general",
+      libraryRoot: libraryRoot(),
+      apiKey: p.apiKey ?? s.apiKey,
+      baseUrl: p.baseUrl ?? s.baseUrl,
+      model: p.model ?? s.model,
+      contextWindow: p.contextWindow ?? s.contextWindow,
+      thinkingLevel: s.thinkingLevel,
+      tavilyApiKey: s.tavilyApiKey,
+      // General 首期不启用 MCP / codemode
+    });
+    return;
+  }
+  if (!workspace) {
+    host.stop(); // Coding 尚无工作目录: 不启动内核 (引导页选择目录)
+    return;
+  }
   host.start({
+    appMode: "coding",
     workspace,
     apiKey: p.apiKey ?? s.apiKey, // 旧字段兼容
     baseUrl: p.baseUrl ?? s.baseUrl,
@@ -184,6 +221,27 @@ function createWindow(): void {
     helloSentInPage = false;
   });
 
+  // 未保存修改: 退出前明确确认 (不静默丢失缓冲区)
+  win.on("close", (e) => {
+    if (allowClose || dirtyCount === 0) return;
+    e.preventDefault();
+    const bubble = win;
+    if (!bubble) return;
+    const choice = dialog.showMessageBoxSync(bubble, {
+      type: "warning",
+      buttons: ["取消", "放弃修改并退出"],
+      defaultId: 0,
+      cancelId: 0,
+      title: "未保存的修改",
+      message: `有 ${dirtyCount} 个文件尚未保存`,
+      detail: "选择「取消」返回应用保存修改；选择「放弃修改并退出」会丢失未保存的修改。",
+    });
+    if (choice === 1) {
+      allowClose = true;
+      bubble.close();
+    }
+  });
+
   // 页面重载/导航: 新页面即将重新订阅 — 重置握手标志, 保证重放 hello (StrictMode 双 mount 不触发导航, 不受影响)
   win.webContents.on("did-start-loading", () => {
     rendererReady = false;
@@ -195,6 +253,14 @@ function createWindow(): void {
     if (input.type === "keyDown" && input.key === "F12") {
       win?.webContents.toggleDevTools();
     }
+  });
+
+  // 安全: 禁止页面导航/新窗口 (文档中的外部链接等不可信内容)
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  win.webContents.on("will-navigate", (e, url) => {
+    const devUrl = process.env["ELECTRON_RENDERER_URL"];
+    if (devUrl && url.startsWith(devUrl)) return;
+    e.preventDefault();
   });
 
   // electron-vite dev 注入渲染进程开发服务器地址
@@ -234,6 +300,12 @@ ipcMain.handle("settings:set", (_e, s: Partial<KiSettings>) => {
   const before = activeProvider(loadSettings());
   const merged = { ...loadSettings(), ...s };
   saveSettings(merged);
+  // 模式变更走显式 IPC (mode:set) 以统一重启流程; 兼容从设置页直接写入
+  if (s.mode !== undefined && s.mode !== mode) {
+    mode = s.mode === "coding" ? "coding" : "general";
+    startKernel();
+    return;
+  }
   // MCP 服务器变更: 写配置文件 + 向运行中的内核热更新 (不重启, 不打断当前会话)
   if (s.mcpServers !== undefined) {
     writeMcpConfig(merged.mcpServers);
@@ -297,11 +369,64 @@ ipcMain.handle("workspace:trust", (_e, p: string, trusted: boolean) => {
   if (p === workspace) startKernel();
 });
 
+// ---- General 模式 (文件库 / 模式切换 / 退出保护) ----
+
+/** 切换应用模式: 保存设置 + 重启内核 (调用前渲染层已处理未保存修改与运行中任务) */
+ipcMain.handle("mode:set", (_e, next: AppMode) => {
+  if (next !== "general" && next !== "coding") throw new Error(`无效模式: ${String(next)}`);
+  saveSettings({ ...loadSettings(), mode: next });
+  mode = next;
+  startKernel();
+  return mode;
+});
+
+/** 导入: 原生多选对话框 → Core import_files (复制进文件库) */
+ipcMain.handle("library:import", async () => {
+  if (!win) return null;
+  const result = await dialog.showOpenDialog(win, {
+    title: "导入到 KI 文件库",
+    buttonLabel: "导入",
+    properties: ["openFile", "multiSelections"],
+  });
+  if (result.canceled || result.filePaths.length === 0) return null;
+  const data = (await host.request("import_files", { sourcePaths: result.filePaths }, 120_000)) as { files?: LibraryFile[] };
+  return data?.files ?? null;
+});
+
+/** 导出: 先查文件名, 再原生另存对话框 → Core export_file (复制到用户选定位置) */
+ipcMain.handle("library:export", async (_e, fileId: string) => {
+  if (!win || typeof fileId !== "string") return false;
+  const meta = (await host.request("get_file", { fileId })) as { file?: { name?: string } };
+  const name = meta?.file?.name;
+  if (!name) return false;
+  const ext = path.extname(name).replace(/^\./, "");
+  const result = await dialog.showSaveDialog(win, {
+    title: "导出文件",
+    defaultPath: path.join(app.getPath("documents"), name),
+    ...(ext ? { filters: [{ name: ext.toUpperCase(), extensions: [ext] }] } : {}),
+  });
+  if (result.canceled || !result.filePath) return false;
+  await host.request("export_file", { fileId, destinationPath: result.filePath }, 120_000);
+  return true;
+});
+
+/** 只读内容 URL (Renderer 不接触真实路径) */
+ipcMain.handle("library:content-url", (_e, fileId: string, revision: number) => libraryContentUrl(fileId, revision));
+
+/** 未保存修改数量 (窗口关闭确认用; 渲染层上报) */
+ipcMain.handle("general:dirty", (_e, count: number) => {
+  dirtyCount = typeof count === "number" && Number.isFinite(count) ? Math.max(0, Math.trunc(count)) : 0;
+  return true;
+});
+
 // ---- 生命周期 ----
 
 void app.whenReady().then(() => {
+  // 文件库根目录 + 只读内容协议 (General 模式二进制传输)
+  fs.mkdirSync(libraryRoot(), { recursive: true });
+  installLibraryProtocol(libraryRoot());
   createWindow();
-  if (workspace) startKernel();
+  startKernel(); // Coding 无 workspace 时 startKernel 内部不启动 (引导页选择目录)
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

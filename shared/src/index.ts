@@ -51,6 +51,104 @@ export interface FileChange {
   diff?: string;
   /** diff 因体积/行数上限被截断或省略 */
   diffTruncated?: boolean;
+  // ---- General 模式 (文件库) 字段 ----
+  /** 文件库 fileId (General 变更卡片定位用) */
+  fileId?: string;
+  /** 用户可见文件名 */
+  fileName?: string;
+  /** 变更后的 revision */
+  revision?: number;
+  /** 变更类型 (文档/表格) */
+  fileKind?: LibraryFileKind;
+  /** 结构化定位 (能精确定位时提供; 无法定位时省略, 不伪造) */
+  location?: { blockId?: string; sheetId?: string; sheetName?: string; range?: string };
+}
+
+// ============ 应用模式 (通用 / Coding 双模式) ============
+
+/** 应用模式: general = KI 本地文件库工作台 (默认); coding = 原 workspace 开发模式 */
+export type AppMode = "general" | "coding";
+
+// ============ KI 本地文件库 (General 模式) ============
+
+/** 文件大类 (UI 选择展示器 / Agent 工具路由) */
+export type LibraryFileKind = "document" | "spreadsheet" | "pdf" | "text" | "other";
+
+/**
+ * 文件库条目 (用户可见元数据)。
+ * id 是 UUID, 不暴露磁盘路径; 内容按 fileId + revision 存为不可变 blob。
+ */
+export interface LibraryFile {
+  id: string;
+  /** 用户看到的文件名 (含扩展名) */
+  name: string;
+  extension: string;
+  mimeType: string;
+  kind: LibraryFileKind;
+  size: number;
+  createdAt: number;
+  modifiedAt: number;
+  lastOpenedAt: number;
+  /** 单调递增正整数; 每次修改 +1 */
+  revision: number;
+  /** 当前 revision 的 SHA-256 */
+  contentHash?: string;
+  pinned?: boolean;
+  /** 软删除时间 (回收站; 列表默认不返回) */
+  deletedAt?: number;
+}
+
+/** 选区上下文 (DOCX 文本 / XLSX 区域 / PDF 文本); 一律绑定 fileId + revision */
+export type SelectionContext =
+  | {
+      type: "document_text";
+      fileId: string;
+      revision: number;
+      blockId?: string;
+      selectedText: string;
+      locator?: { startOffset?: number; endOffset?: number };
+    }
+  | {
+      type: "spreadsheet_range";
+      fileId: string;
+      revision: number;
+      sheetId: string;
+      sheetName: string;
+      /** Excel A1 地址, 例如 B2:D8 */
+      range: string;
+      values?: unknown[][];
+      formulas?: (string | null)[][];
+    }
+  | {
+      type: "pdf_text";
+      fileId: string;
+      revision: number;
+      page?: number;
+      selectedText: string;
+    };
+
+/** 本轮 prompt 的通用模式上下文快照 (服务端在 turn 开始时冻结) */
+export interface GeneralPromptContext {
+  activeFileId: string | null;
+  activeFileName?: string;
+  activeFileKind?: LibraryFileKind;
+  activeFileRevision?: number;
+  openedFileIds: string[];
+  openedFiles?: { id: string; name: string; kind: LibraryFileKind; revision: number }[];
+  activeSheetId?: string | null;
+  activeSheetName?: string | null;
+  selectionContext?: SelectionContext | null;
+}
+
+/** General 工作区持久化状态 (单一权威 entry; 避免多处字段冲突) */
+export interface GeneralWorkspaceState {
+  openedFileIds: string[];
+  activeFileId: string | null;
+  splitRatio: number;
+  chatCollapsed: boolean;
+  /** 每个文件上次激活的工作表 (轻量编辑器状态) */
+  sheetByFile?: Record<string, { sheetId: string; sheetName: string }>;
+  updatedAt: number;
 }
 
 export type ErrorCode = "auth" | "rate_limit" | "network" | "api" | "tool" | "internal";
@@ -191,7 +289,7 @@ export type AgentEvent =
 // ============ Request (前端→内核) ============
 
 export type Request =
-  | { id: string; type: "prompt"; text: string }
+  | { id: string; type: "prompt"; text: string; generalContext?: GeneralPromptContext }
   | { id: string; type: "confirm_answer"; confirmId: string; decision: "allow" | "reject" | "allow_session" }
   | { id: string; type: "interrupt" }
   | { id: string; type: "set_auto_approve"; on: boolean } // R4-2: 状态条开关
@@ -207,7 +305,42 @@ export type Request =
   | { id: string; type: "delete_session"; sessionFile: string }
   | { id: string; type: "list_mcp" } // MCP 服务器状态
   | { id: string; type: "set_mcp_servers"; servers: McpServerConfig[] } // 热更新 MCP 配置 (连接/断开 diff)
-  | { id: string; type: "mcp_reconnect"; serverId?: string }; // 重连某服务器 (缺省 = 全部)
+  | { id: string; type: "mcp_reconnect"; serverId?: string } // 重连某服务器 (缺省 = 全部)
+  // ---- General 模式: 文件库 (fileId 制; 不接收任意路径) ----
+  | { id: string; type: "list_files"; sort?: "recent" | "name"; kind?: LibraryFileKind; query?: string; includeDeleted?: boolean }
+  | { id: string; type: "get_file"; fileId: string }
+  | { id: string; type: "get_file_content"; fileId: string; revision?: number }
+  | { id: string; type: "save_file_content"; fileId: string; content: string; expectedRevision: number }
+  | { id: string; type: "create_file"; name: string; kind?: LibraryFileKind }
+  | { id: string; type: "rename_file"; fileId: string; name: string }
+  | { id: string; type: "delete_file"; fileId: string }
+  | { id: string; type: "restore_file"; fileId: string }
+  | { id: string; type: "set_pinned"; fileId: string; pinned: boolean }
+  | { id: string; type: "search_files"; query: string }
+  | { id: string; type: "import_files"; sourcePaths: string[] } // 只接受 Main 经原生对话框得到的路径
+  | { id: string; type: "export_file"; fileId: string; destinationPath: string } // 同上 (Save Dialog)
+  | { id: string; type: "mark_opened"; fileId: string }
+  /** 回滚到历史 revision (写入一个新 revision; 不删除历史) */
+  | { id: string; type: "revert_file"; fileId: string; toRevision: number }
+  // ---- General 模式: 当前工作区绑定 / 会话状态 ----
+  | { id: string; type: "set_open_files"; fileIds: string[] }
+  | { id: string; type: "set_active_file"; fileId: string | null; sheetId?: string | null; sheetName?: string | null }
+  | { id: string; type: "set_workspace_layout"; splitRatio?: number; chatCollapsed?: boolean }
+  | { id: string; type: "get_general_state" }
+  // ---- General 模式: 文档 / 表格结构化读取 (UI 预览辅助) ----
+  | { id: string; type: "document_read"; fileId: string; revision?: number; keyword?: string; limit?: number }
+  | { id: string; type: "spreadsheet_summary"; fileId: string; revision?: number }
+  | { id: string; type: "spreadsheet_range"; fileId: string; revision?: number; sheetId?: string; sheetName?: string; range: string }
+  | {
+      id: string;
+      type: "spreadsheet_edit";
+      fileId: string;
+      expectedRevision: number;
+      sheetId?: string;
+      sheetName?: string;
+      /** 结构化编辑操作 (与 spreadsheet_edit 工具同构) */
+      operations: unknown[];
+    };
 
 export type ConfirmDecision = "allow" | "reject" | "allow_session";
 
@@ -228,6 +361,10 @@ export interface HelloMessage {
   contextWindow?: number;
   /** 工作空间信任状态 (v3-0003): false 时项目级上下文文件/技能未注入, 仅展示 */
   trusted?: boolean;
+  /** 运行模式 (前端按此分流, 不再靠 cwd 推断) */
+  mode?: AppMode;
+  /** General: 文件库已就绪 */
+  libraryReady?: boolean;
 }
 
 export interface HelloAck {
@@ -249,7 +386,14 @@ export interface SessionToolCall {
 }
 
 export type SessionMessage =
-  | { id: string; role: "user"; text: string; ts: number }
+  | {
+      id: string;
+      role: "user";
+      text: string;
+      ts: number;
+      /** General: 本轮 prompt 发起时的上下文快照 (历史 turn 可追溯) */
+      generalContext?: GeneralPromptContext;
+    }
   | {
       id: string;
       role: "assistant";
@@ -275,6 +419,108 @@ export interface SessionInfo {
 export interface WorkspaceSummary {
   workspace: string;
   sessions: { sessionFile: string; title: string; updated: number }[];
+}
+
+/** General 文件库会话恢复包 (resume 响应附带) */
+export interface GeneralSessionSnapshot {
+  state: GeneralWorkspaceState | null;
+  /** 已失效的文件 (被删除/不可读), 前端恢复时剔除并提示 */
+  missingFileIds: string[];
+}
+
+// ============ DOCX 结构化读取 (General) ============
+
+export interface DocumentParagraphBlock {
+  kind: "paragraph";
+  /** 稳定于本 revision 的定位符 (revision 变化后旧 blockId 失效) */
+  blockId: string;
+  /** 正文顺序位置 (body 子节点下标) */
+  index: number;
+  text: string;
+  style?: string;
+  headingLevel?: number;
+}
+
+export interface DocumentTableCellBlock {
+  kind: "table_cell";
+  blockId: string;
+  index: number;
+  tableIndex: number;
+  rowIndex: number;
+  cellIndex: number;
+  text: string;
+}
+
+export type DocumentBlock = DocumentParagraphBlock | DocumentTableCellBlock;
+
+export interface DocumentTableSummary {
+  tableIndex: number;
+  blockId: string;
+  rows: number;
+  cols: number;
+}
+
+export interface DocumentSnapshot {
+  fileId: string;
+  revision: number;
+  blocks: DocumentBlock[];
+  plainText: string;
+  tables: DocumentTableSummary[];
+  headings: { blockId: string; text: string; level: number }[];
+  warnings: string[];
+  truncated?: boolean;
+}
+
+// ============ XLSX/CSV 结构化读取 (General) ============
+
+export interface SheetSummary {
+  sheetId: string;
+  name: string;
+  state: "visible" | "hidden" | "veryHidden";
+  rowCount: number;
+  columnCount: number;
+  /** 合并区域 (A1 地址) */
+  merges: string[];
+  frozen?: { rows: number; cols: number };
+}
+
+export interface WorkbookSummary {
+  fileId: string;
+  revision: number;
+  kind: "xlsx" | "csv";
+  sheets: SheetSummary[];
+  activeSheetId?: string;
+  namedRanges?: string[];
+  /** 检测到首期无法安全回写的高级结构 (图表/透视/宏/外部链接等) */
+  unsupportedFeatures?: string[];
+  /** 有 unsupportedFeatures 时禁止写回 (只读) */
+  readOnly?: boolean;
+  warnings: string[];
+}
+
+export interface SpreadsheetCell {
+  /** 值 (公式单元格 = 缓存结果, 可能过期/缺失) */
+  value: unknown;
+  formula?: string | null;
+  result?: unknown;
+  /** UI 展示值; 公式无缓存结果时为 "公式待重算" */
+  display: string;
+  numberFormat?: string;
+  bold?: boolean;
+  italic?: boolean;
+  fill?: string;
+  align?: string;
+}
+
+export interface SpreadsheetRange {
+  fileId: string;
+  revision: number;
+  sheetId: string;
+  sheetName: string;
+  /** 实际返回的 A1 区域 */
+  range: string;
+  cells: SpreadsheetCell[][];
+  truncated?: boolean;
 }
 
 /** Skill 清单条目 (v2-④: 技能列表, 前端补全菜单用) */

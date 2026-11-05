@@ -1,4 +1,4 @@
-import type { AgentEvent, ConfirmDecision, ContextSource, FileChange, ToolName } from "@ki/shared";
+import type { AgentEvent, ConfirmDecision, ContextSource, FileChange, GeneralPromptContext, ToolName } from "@ki/shared";
 import type { Tool, ToolResult } from "../tools/tool.js";
 import { summarizeToolCall } from "../tools/index.js";
 import type { ConfirmRequestPayload, PermissionGate } from "../perm/gate.js";
@@ -43,6 +43,8 @@ export interface ToolExecEnv {
   emit: (event: AgentEvent) => void;
   /** 会话记账; 省略 = 中间结果不落会话 (codemode) */
   session?: ToolExecSession;
+  /** General 模式: 本轮冻结的上下文快照 (tools 的缺省 fileId / 工作表) */
+  getGeneralContext?: () => GeneralPromptContext | null;
   /** 确认来源标记 (code_exec_event 内层调用; 弹窗据此标注"来自 codemode") */
   confirmOrigin?: "codemode";
 }
@@ -147,6 +149,7 @@ export async function executeToolUse(env: ToolExecEnv, tu: ToolUseRef, signal: A
       toolCallId: tu.id,
       turnId: tu.turnId,
       messageId: tu.messageId,
+      generalContext: env.getGeneralContext?.() ?? null,
     });
 
     // 污染登记 (v3-0003): 工具自带来源 (web/MCP) + 评定出的路径来源 (仅成功读入时)

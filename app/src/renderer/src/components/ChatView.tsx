@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { FileChange, SessionMessage, ThinkingLevel, Usage } from "@ki/shared";
+import type { FileChange, GeneralPromptContext, SessionMessage, ThinkingLevel, Usage } from "@ki/shared";
 import type { KiApp, Notice, ToolCardState } from "../state.js";
 import { activeProviderOf } from "../state.js";
 import { CodeBlock } from "./CodeBlock.js";
@@ -59,15 +59,28 @@ function InlineChanges({ changes, onDiff }: { changes?: FileChange[]; onDiff: (c
 }
 
 /** 工具卡片展开后的文件变更列表 */
-function ChangeList({ changes, onDiff }: { changes: FileChange[]; onDiff: (c: FileChange) => void }) {
+function ChangeList({
+  changes,
+  onDiff,
+  onOpen,
+}: {
+  changes: FileChange[];
+  onDiff: (c: FileChange) => void;
+  onOpen?: (c: FileChange) => void;
+}) {
   return (
     <div className="change-list">
       {changes.map((c, i) => (
         <div className="change-row" key={`${c.path}-${i}`}>
           <Icon name="file" size={13} className="change-icon" />
           <span className="change-path" title={c.path}>
-            {c.path}
+            {c.fileName ?? c.path}
           </span>
+          {onOpen && c.fileId && (
+            <button type="button" className="link-btn" onClick={() => onOpen(c)}>
+              打开
+            </button>
+          )}
           {c.created && <span className="change-tag">新建</span>}
           <span className="change-add">+{c.added}</span>
           <span className="change-del">-{c.removed}</span>
@@ -144,7 +157,7 @@ function DiffDialog({ change, onClose }: { change: FileChange; onClose: () => vo
 
 // ============ 工具卡片 ============
 
-function ToolCard({ card }: { card: ToolCardState }) {
+function ToolCard({ card, onOpenChange }: { card: ToolCardState; onOpenChange?: (c: FileChange) => void }) {
   const [open, setOpen] = useState(false);
   const [diff, setDiff] = useState<FileChange | null>(null);
   const isSubagent = card.tool === "subagent";
@@ -221,7 +234,7 @@ function ToolCard({ card }: { card: ToolCardState }) {
           {card.changes && card.changes.length > 0 && (
             <>
               <div className="tool-card-label">文件变更</div>
-              <ChangeList changes={card.changes} onDiff={setDiff} />
+              <ChangeList changes={card.changes} onDiff={setDiff} onOpen={onOpenChange} />
             </>
           )}
           {!isRunCode && (
@@ -263,11 +276,13 @@ function AssistantMessage({
   streaming,
   cards,
   liveThinking,
+  onOpenChange,
 }: {
   msg: SessionMessage;
   streaming: boolean;
   cards: Record<string, ToolCardState>;
   liveThinking?: { text: string; done: boolean };
+  onOpenChange?: (c: FileChange) => void;
 }) {
   if (msg.role !== "assistant") return null;
   // 持久化 (msg.thinking) 优先; 流式期间用 live 增量 (done=false 时展开, 完成折叠)
@@ -313,7 +328,7 @@ function AssistantMessage({
         {msg.toolCalls.map((tc) => {
           const card = cards[tc.id];
           if (!card) return null;
-          return <ToolCard key={tc.id} card={card} />;
+          return <ToolCard key={tc.id} card={card} onOpenChange={onOpenChange} />;
         })}
       </div>
     </div>
@@ -792,14 +807,38 @@ const THINKING_OPTIONS: { level: ThinkingLevel; label: string }[] = [
   { level: "max", label: "最高" },
 ];
 
-function Composer({ app, onDetails }: { app: KiApp; onDetails: () => void }) {
+function Composer({
+  app,
+  onDetails,
+  general,
+  seed,
+}: {
+  app: KiApp;
+  onDetails: () => void;
+  general?: GeneralChatContext;
+  seed?: { text: string; nonce: number };
+}) {
   const { state, sendPrompt, interrupt, toggleSettings, setThinking, setActiveProvider } = app;
   const [text, setText] = useState("");
   const [menuIndex, setMenuIndex] = useState(0);
   const [menuDismissed, setMenuDismissed] = useState(false);
   const taRef = useRef<HTMLTextAreaElement>(null);
 
+  // 选区工具栏 "询问 AI" → 把提示词种子填进输入框 (不直接发送)
+  useEffect(() => {
+    if (!seed) return;
+    setText(seed.text);
+    requestAnimationFrame(() => {
+      taRef.current?.focus();
+      const len = seed.text.length;
+      taRef.current?.setSelectionRange(len, len);
+    });
+  }, [seed?.nonce]);
+
   const canSend = text.trim().length > 0 && !state.busy;
+  // 未配置 key: General 内核仍运行 (文件库可用), 但对话入口提示去设置
+  const hasKey = Boolean(activeProviderOf(state.settings)?.apiKey ?? state.settings.apiKey);
+  const noKey = state.kernelStatus === "no_api_key" || !hasKey;
 
   // 命令补全菜单 (v2-③): 输入 / 开头时展示匹配命令 (内置 + 技能)
   const commands = buildCommands(app);
@@ -835,11 +874,11 @@ function Composer({ app, onDetails }: { app: KiApp; onDetails: () => void }) {
       app.notify(`未知命令: ${trimmed.split(/\s/)[0]}（输入 /help 查看全部命令）`);
       return;
     }
-    if (state.kernelStatus === "no_api_key") {
+    if (state.kernelStatus === "no_api_key" || noKey) {
       toggleSettings(true);
       return;
     }
-    sendPrompt(trimmed);
+    sendPrompt(trimmed, general?.context);
     setText("");
     taRef.current?.focus();
   };
@@ -878,7 +917,7 @@ function Composer({ app, onDetails }: { app: KiApp; onDetails: () => void }) {
 
   return (
     <div className="composer">
-      {state.kernelStatus === "no_api_key" && (
+      {noKey && (
         <div className="composer-hint">
           尚未设置 API key，<a onClick={() => toggleSettings(true)}>去设置</a>
         </div>
@@ -888,7 +927,7 @@ function Composer({ app, onDetails }: { app: KiApp; onDetails: () => void }) {
         <textarea
           ref={taRef}
           className="composer-input"
-          placeholder="描述你想完成的任务，输入 / 查看命令"
+          placeholder={general ? "告诉 KI 要处理什么（可先选中文字/单元格再提问）" : "描述你想完成的任务，输入 / 查看命令"}
           value={text}
           onChange={(e) => {
             setText(e.target.value);
@@ -997,7 +1036,7 @@ function Composer({ app, onDetails }: { app: KiApp; onDetails: () => void }) {
                 <Icon name="stop" size={13} /> 停止
               </button>
             ) : (
-              <button className="btn primary" disabled={!canSend} onClick={submit}>
+              <button className="btn primary" disabled={!canSend || noKey} onClick={submit}>
                 <Icon name="send" size={14} /> 发送
               </button>
             )}
@@ -1026,55 +1065,33 @@ function Composer({ app, onDetails }: { app: KiApp; onDetails: () => void }) {
   );
 }
 
-// ============ 主视图 ============
+// ============ 共享聊天面板 (Coding / General 复用) ============
 
-export function ChatView({ app }: { app: KiApp }) {
-  const { state, setAutoApprove, dismissNotice, setWorkspaceTrust } = app;
+export interface GeneralChatContext {
+  /** 本轮 prompt 的上下文快照 (activeFile/openedFiles/selection) */
+  context: GeneralPromptContext;
+  /** 面板头部 (当前文件等工作区信息) */
+  header?: React.ReactNode;
+}
+
+export interface ChatPanelProps {
+  app: KiApp;
+  general?: GeneralChatContext;
+  /** 外部注入输入框内容 (选区工具栏 "询问 AI") */
+  seed?: { text: string; nonce: number };
+  onDetails?: () => void;
+}
+
+/**
+ * 聊天面板: 消息流 + 输入区 + 确认/信息弹窗。
+ * Coding 与 General 共用同一实现 (通用模式把文件区放在左侧并列)。
+ */
+export function ChatPanel({ app, general, seed, onDetails }: ChatPanelProps) {
+  const { state, dismissNotice } = app;
   const listRef = useRef<HTMLDivElement>(null);
-  const chatMainRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
   const [showJump, setShowJump] = useState(false);
-  const [showDetails, setShowDetails] = useState(false);
-  const [panelDiff, setPanelDiff] = useState<FileChange | null>(null);
-  const [panelOpen, setPanelOpen] = useState(() => {
-    const saved = localStorage.getItem("ki.execPanel");
-    if (saved === "0") return false;
-    return window.innerWidth >= 1200;
-  });
   const streamingId = state.streamingId;
-
-  // 窄窗优先保障对话区; 用户可手动展开 (>=1200 才有入口)
-  useEffect(() => {
-    const onResize = () => {
-      if (window.innerWidth < 1200) setPanelOpen(false);
-    };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
-
-  // 切会话: 关闭面板里的 Diff (属于旧会话)
-  useEffect(() => {
-    setPanelDiff(null);
-  }, [state.sessionFile]);
-
-  const togglePanel = useCallback(() => {
-    setPanelOpen((v) => {
-      const next = !v;
-      localStorage.setItem("ki.execPanel", next ? "1" : "0");
-      return next;
-    });
-  }, []);
-
-  // 侧栏拖宽 / 窗口变窄时, 对话区不足就自动收起面板 (右侧不能挤死正文)
-  useEffect(() => {
-    const el = chatMainRef.current;
-    if (!el || !panelOpen) return;
-    const ro = new ResizeObserver(() => {
-      if (el.clientWidth < 540) setPanelOpen(false);
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [panelOpen]);
 
   // 只有用户在底部附近时才自动跟随; 正在读旧消息时不被拉回
   const handleScroll = () => {
@@ -1110,6 +1127,119 @@ export function ChatView({ app }: { app: KiApp }) {
       });
     }
   }, [state.sessionFile]);
+
+  const openChange = useCallback(
+    (c: FileChange) => {
+      if (!c.fileId) return;
+      if (app.state.openedFiles.some((t) => t.file.id === c.fileId)) app.activateFile(c.fileId);
+      else void app.openFile(c.fileId);
+    },
+    [app],
+  );
+
+  return (
+    <div className="chat-panel">
+      <ConfirmDialog app={app} />
+      <InfoDialog app={app} />
+      {general?.header && <div className="general-chat-head">{general.header}</div>}
+
+      <div className="message-area">
+        <div className="message-list" ref={listRef} onScroll={handleScroll}>
+          <div className="message-stream">
+            {state.notices.map((n) => (
+              <NoticeRow key={n.id} n={n} onDismiss={dismissNotice} />
+            ))}
+            {state.messages.length === 0 && (
+              <div className="chat-empty">
+                <div className="chat-empty-icon">
+                  <Icon name="message" size={22} />
+                </div>
+                <div className="chat-empty-title">你好，我是 KI</div>
+                <p>
+                  {general
+                    ? "我可以读写你的文件、分析和修改表格。左侧打开文件后，直接告诉我要做什么。"
+                    : "我可以读取和修改这个项目里的文件。说说你想完成什么？"}
+                </p>
+              </div>
+            )}
+            {state.messages.map((m) =>
+              m.role === "user" ? (
+                <UserMessage key={m.id} msg={m} />
+              ) : (
+                <AssistantMessage
+                  key={m.id}
+                  msg={m}
+                  streaming={m.id === streamingId}
+                  cards={state.cards}
+                  liveThinking={state.thinkingMap[m.id]}
+                  onOpenChange={openChange}
+                />
+              ),
+            )}
+          </div>
+        </div>
+
+        {showJump && (
+          <button
+            type="button"
+            className="jump-bottom"
+            onClick={() => {
+              const el = listRef.current;
+              stickRef.current = true;
+              setShowJump(false);
+              if (el) el.scrollTop = el.scrollHeight;
+            }}
+          >
+            <Icon name="arrowDown" size={13} /> 回到最新
+          </button>
+        )}
+      </div>
+
+      <Composer app={app} onDetails={onDetails ?? (() => {})} general={general} seed={seed} />
+    </div>
+  );
+}
+
+// ============ Coding 主视图 ============
+
+export function ChatView({ app }: { app: KiApp }) {
+  const { state, setAutoApprove, setWorkspaceTrust } = app;
+  const chatMainRef = useRef<HTMLDivElement>(null);
+  const [showDetails, setShowDetails] = useState(false);
+  const [panelDiff, setPanelDiff] = useState<FileChange | null>(null);
+  const [panelOpen, setPanelOpen] = useState(() => {
+    const saved = localStorage.getItem("ki.execPanel");
+    if (saved === "0") return false;
+    return window.innerWidth >= 1200;
+  });
+
+  // 窄窗优先保障对话区; 用户可手动展开 (>=1200 才有入口)
+  useEffect(() => {
+    const onResize = () => {
+      if (window.innerWidth < 1200) setPanelOpen(false);
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  // 侧栏拖宽 / 窗口变窄时, 对话区不足就自动收起面板 (右侧不能挤死正文)
+  useEffect(() => {
+    const el = chatMainRef.current;
+    if (!el || !panelOpen) return;
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth < 540) setPanelOpen(false);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [panelOpen]);
+
+  const togglePanel = useCallback(() => {
+    setPanelOpen((v) => {
+      const next = !v;
+      localStorage.setItem("ki.execPanel", next ? "1" : "0");
+      return next;
+    });
+  }, []);
 
   const kernelBanner = (() => {
     switch (state.kernelStatus) {
@@ -1167,59 +1297,10 @@ export function ChatView({ app }: { app: KiApp }) {
             </div>
           )}
 
-          <div className="message-area">
-            <div className="message-list" ref={listRef} onScroll={handleScroll}>
-              <div className="message-stream">
-                {state.notices.map((n) => (
-                  <NoticeRow key={n.id} n={n} onDismiss={dismissNotice} />
-                ))}
-                {state.messages.length === 0 && (
-                  <div className="chat-empty">
-                    <div className="chat-empty-icon">
-                      <Icon name="message" size={22} />
-                    </div>
-                    <div className="chat-empty-title">你好，我是 ki</div>
-                    <p>我可以读取和修改这个项目里的文件。说说你想完成什么？</p>
-                  </div>
-                )}
-                {state.messages.map((m) =>
-                  m.role === "user" ? (
-                    <UserMessage key={m.id} msg={m} />
-                  ) : (
-                    <AssistantMessage
-                      key={m.id}
-                      msg={m}
-                      streaming={m.id === streamingId}
-                      cards={state.cards}
-                      liveThinking={state.thinkingMap[m.id]}
-                    />
-                  ),
-                )}
-              </div>
-            </div>
-
-            {showJump && (
-              <button
-                type="button"
-                className="jump-bottom"
-                onClick={() => {
-                  const el = listRef.current;
-                  stickRef.current = true;
-                  setShowJump(false);
-                  if (el) el.scrollTop = el.scrollHeight;
-                }}
-              >
-                <Icon name="arrowDown" size={13} /> 回到最新
-              </button>
-            )}
-          </div>
-
-          <Composer app={app} onDetails={() => setShowDetails(true)} />
+          <ChatPanel app={app} onDetails={() => setShowDetails(true)} />
         </div>
         {panelOpen && <ExecutionPanel app={app} onClose={togglePanel} onDiff={setPanelDiff} />}
       </div>
-      <ConfirmDialog app={app} />
-      <InfoDialog app={app} />
       {showDetails && <SessionDetailsDialog app={app} onClose={() => setShowDetails(false)} />}
       {panelDiff && <DiffDialog change={panelDiff} onClose={() => setPanelDiff(null)} />}
     </main>

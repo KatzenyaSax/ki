@@ -5,6 +5,9 @@ import { Sidebar } from "./components/Sidebar.js";
 import { ChatView } from "./components/ChatView.js";
 import { SettingsPage } from "./components/SettingsPage.js";
 import { EmptyGuide } from "./components/EmptyGuide.js";
+import { GeneralHome } from "./components/general/GeneralHome.js";
+import { GeneralWorkspace } from "./components/general/GeneralWorkspace.js";
+import { GeneralDialogs } from "./components/general/GeneralDialogs.js";
 
 const SIDEBAR_MIN = 180;
 const SIDEBAR_MAX = 480;
@@ -22,6 +25,8 @@ export function App() {
   const widthRef = useRef(sidebarWidth);
   widthRef.current = sidebarWidth;
   const [dragging, setDragging] = useState(false);
+  /** General: 文件库首页 / 文件工作区 (切回首页不关闭已打开 Tab) */
+  const [generalView, setGeneralView] = useState<"home" | "workspace">("workspace");
 
   const onDividerMouseDown = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -74,6 +79,21 @@ export function App() {
     el?.addEventListener("dblclick", onDbl);
     return () => el?.removeEventListener("dblclick", onDbl);
   }, []);
+
+  // General 模式: 不依赖 workspace; 首页/工作区两个页面
+  if (state.mode === "general") {
+    const showHome = generalView === "home" || state.openedFiles.length === 0;
+    return (
+      <div className="app general-app">
+        {showHome ? (
+          <GeneralHome app={app} onOpened={() => setGeneralView("workspace")} />
+        ) : (
+          <GeneralWorkspace app={app} onHome={() => setGeneralView("home")} />
+        )}
+        <GeneralDialogs app={app} />
+      </div>
+    );
+  }
 
   // R6-1: 无工作目录 → 首次启动引导
   if (!state.workspace) {

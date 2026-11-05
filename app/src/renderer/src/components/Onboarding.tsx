@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { KiApp } from "../state.js";
+import { ModeSwitcher } from "./ModeSwitcher.js";
 
 /**
  * 首次启动 (R6-1): 一句话说明 → API key (可跳过) → 选择工作目录 → 进入聊天。
@@ -26,7 +27,16 @@ export function Onboarding({ app }: { app: KiApp }) {
   };
 
   return (
-    <div className="onboarding">
+    <div className="onboarding-shell">
+      {/* 模式切换在引导页也必须可见 (否则无 workspace 时无法回到通用模式) */}
+      <header className="app-bar general-bar">
+        <div className="brand">
+          <span className="brand-mark">KI</span>
+        </div>
+        <ModeSwitcher app={app} />
+        <div className="app-bar-spacer" />
+      </header>
+      <div className="onboarding">
       <div className="onboarding-card">
         <div className="logo">ki</div>
         <h1>你好，我是 ki 👋</h1>
@@ -63,6 +73,7 @@ export function Onboarding({ app }: { app: KiApp }) {
         </button>
         <p className="onboarding-hint">AI 将有权修改此文件夹内的文件（写操作会先询问你）</p>
       </div>
+    </div>
     </div>
   );
 }
